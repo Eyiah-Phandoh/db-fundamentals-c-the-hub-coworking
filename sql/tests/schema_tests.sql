@@ -21,6 +21,8 @@
 BEGIN;
 SET LOCAL search_path = hub, public;
 SET LOCAL client_min_messages = notice;
+-- Actor for audited tables (sql/02_audit.sql), for this transaction only.
+DO $$ BEGIN PERFORM set_config('app.user', 'system:schema-tests', true); END $$;
 
 -- ---------------------------------------------------------------------
 -- Test helpers (temporary, dropped with the session)
