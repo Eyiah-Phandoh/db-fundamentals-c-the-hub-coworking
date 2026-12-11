@@ -13,7 +13,7 @@ A PostgreSQL database for The Hub, a coworking space, built from the messy CSV e
 | 3. SQL answers to [BUSINESS_QUESTIONS.md](BUSINESS_QUESTIONS.md) | [sql/04_business_questions.sql](sql/04_business_questions.sql): each answer with a one-line note |
 | 4. Java data-access layer (Member, Booking) and demo | [src/main/java/org/amalitech/hub](src/main/java/org/amalitech/hub): `member/`, `booking/`, `HubDemo.java` |
 | 5. Design rationale | [DESIGN.md](DESIGN.md) |
-| 5. Improvement beyond the brief | [IMPROVEMENT.md](IMPROVEMENT.md) and [sql/05_improvement.sql](sql/05_improvement.sql): invoice reconciliation view and per-member booking index |
+| 5. Improvement beyond the brief | [IMPROVEMENT.md](IMPROVEMENT.md) and [sql/05_improvement.sql](sql/05_improvement.sql): invoice reconciliation view, with a per-member booking index as a supporting change |
 
 ## Prerequisites
 
@@ -163,7 +163,7 @@ sql/
   02_audit.sql           audit trail: actor check, audit triggers, append-only log
   03_seed.sql            loads data/*.csv through a staging schema
   04_business_questions.sql   answers Q1-Q5
-  05_improvement.sql     invoice reconciliation view + per-member booking index
+  05_improvement.sql     invoice reconciliation view (+ supporting booking index)
   tests/                 the six SQL check suites
   perf/                  EXPLAIN ANALYZE evidence for the index
 src/main/java/org/amalitech/hub/

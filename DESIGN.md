@@ -8,6 +8,22 @@ This document explains the reasoning behind the design. The model itself lives i
 
 This document cites those entries rather than repeating them. Each claim below names the script or test that proves it.
 
+## In short
+
+### Key modelling and normalisation decisions
+
+The exports kept everything in one row per booking, so a plan change overwrote the old plan and a price existed only as today's value. The model splits that row into 3NF tables: each fact lives in exactly one place, and anything that changes over time is kept as **dated periods** rather than overwritten. A member's plans are periods in `member_plan`, a plan's prices are versions in `plan_price`, and each invoice points at the price version it was raised under. That is how any invoice can be reconstructed with the plan in force on its issue date. A member's `status` is generated from their leaving date, so the two can't disagree. One value is stored on purpose although it looks derivable: the invoice amount, because an issued invoice is a legal document. The rule the Hub fears most, double booking, is an **exclusion constraint** on the booking's time range, so the database refuses an overlap whatever client sends it. Changes to bookings and prices are logged with who and when. [Details in section 1](#1-normalisation) and [section 4](#4-where-each-rule-is-enforced).
+
+### How the virtual office fits without a rebuild
+
+A plan is a bundle of **features** (desk access, room access, business address, mail handling), not a set of hard-coded columns. The booking rule asks only whether the member's plan on that date includes the feature the resource needs. A virtual office is therefore one new plan row, its features and its price: rows, not schema. A rolled-back proof script launches it with `INSERT` and `UPDATE` only, shows that desks are refused and invoices, reconciliation and audit all still work, and confirms that the schema's shape is unchanged. [Details in section 2](#2-the-virtual-office-without-a-rebuild).
+
+### Where the free-form notes belong
+
+**In the relational database, as a `note` table with a JSON body**, not in a separate document store. The notes are few, short and always read beside the member or company they describe. A JSON body lets their shape vary without migrations, while the table still gives each note an author, a time and exactly one subject, protected by foreign keys and backed up with everything else. A second system would add running cost and a consistency risk for little gain. The one note that was really a business rule, "invoice to the company", was promoted to a real, checked column, because a rule billing depends on must not live in free text. [Details in section 3](#3-where-the-free-form-notes-live).
+
+---
+
 | Section | Question it answers |
 |---|---|
 | [1. Normalisation](#1-normalisation) | Why is the schema shaped this way, and where does it deliberately store a derived-looking value? |
