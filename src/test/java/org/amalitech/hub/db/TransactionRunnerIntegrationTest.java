@@ -14,6 +14,11 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 import org.amalitech.hub.exception.DataAccessException;
 import org.amalitech.hub.exception.DuplicateEmailException;
@@ -69,6 +74,52 @@ class TransactionRunnerIntegrationTest {
 
         assertTrue(!ran[0], "the work never ran");
         assertEquals(List.of("rollback", "close"), calls, "rolled back, then closed");
+    }
+
+    @Test
+    void aFailedRollbackIsLoggedAndAttachedWhileTheOriginalErrorStillPropagates() {
+        // A real connection whose rollback fails, as it would if the connection broke mid-transaction.
+        ConnectionFactory brokenRollback = () -> {
+            Connection real = connections.open();
+            return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                    new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("rollback")) {
+                            real.rollback();   // keep the real database clean
+                            throw new SQLException("simulated broken connection", "08003");
+                        }
+                        try {
+                            return method.invoke(real, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+        };
+        List<LogRecord> records = new ArrayList<>();
+        Handler capture = new Handler() {
+            @Override public void publish(LogRecord record) { records.add(record); }
+            @Override public void flush() { }
+            @Override public void close() { }
+        };
+        Logger log = Logger.getLogger(TransactionRunner.class.getName());
+        log.addHandler(capture);
+        IllegalStateException original = new IllegalStateException("work failed");
+        try {
+            IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                    () -> new TransactionRunner(brokenRollback).inTransaction("Manager", connection -> {
+                        throw original;
+                    }));
+
+            assertSame(original, thrown, "the original error still reaches the caller");
+            assertEquals(1, thrown.getSuppressed().length, "the rollback failure is attached");
+            assertEquals("08003", ((SQLException) thrown.getSuppressed()[0]).getSQLState());
+            assertEquals(1, records.size(), "one log line");
+            assertEquals(Level.WARNING, records.get(0).getLevel());
+            String line = new SimpleFormatter().formatMessage(records.get(0));
+            assertTrue(line.contains("Rollback failed") && line.contains("08003"), line);
+            assertTrue(!line.contains("simulated broken connection"), "no server text: " + line);
+        } finally {
+            log.removeHandler(capture);
+        }
     }
 
     @Test

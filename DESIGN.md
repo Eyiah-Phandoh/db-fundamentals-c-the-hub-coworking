@@ -206,4 +206,4 @@ These are deliberate choices, each recorded in MODEL.md:
 | Business answers | `psql ... -f sql/tests/query_checks.sql` (15 checks) |
 | Reconciliation and index | `psql ... -f sql/tests/reconciliation_checks.sql` (12 checks) |
 | Virtual office, no rebuild | `psql ... -f sql/tests/virtual_office_check.sql` (11 checks) |
-| Java layer | `mvn verify` (75 tests) |
+| Java layer | `mvn verify` (76 tests) |

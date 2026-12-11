@@ -1,5 +1,7 @@
 package org.amalitech.hub.db;
 
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
@@ -23,6 +25,8 @@ import org.amalitech.hub.exception.SqlExceptionTranslator;
  * }</pre>
  */
 public final class TransactionRunner {
+
+    private static final Logger LOG = System.getLogger(TransactionRunner.class.getName());
 
     private final ConnectionFactory connections;
     private final SqlExceptionTranslator translator;
@@ -69,10 +73,18 @@ public final class TransactionRunner {
         }
     }
 
+    /**
+     * Rolls back after {@code cause}. If the rollback itself fails, the connection is probably
+     * broken: the failure is logged at WARNING (SQLSTATE and type only, never the server's text,
+     * which can hold row values) and attached to {@code cause}, which the caller still receives.
+     */
     private static void rollback(Connection connection, Throwable cause) {
         try {
             connection.rollback();
         } catch (SQLException rollbackFailure) {
+            LOG.log(Level.WARNING, "Rollback failed after {0}; the connection may be broken (SQLSTATE {1}, {2})",
+                    cause.getClass().getSimpleName(), rollbackFailure.getSQLState(),
+                    rollbackFailure.getClass().getSimpleName());
             cause.addSuppressed(rollbackFailure);
         }
     }
