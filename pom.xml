@@ -26,12 +26,12 @@
     </properties>
 
     <dependencies>
-        <!-- PostgreSQL JDBC driver: only needed at runtime; code depends on java.sql only -->
+        <!-- PostgreSQL JDBC driver. Compile scope only so SqlExceptionTranslator can read the
+             violated constraint's name (PSQLException); all other code depends on java.sql only. -->
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <version>${postgresql.version}</version>
-            <scope>runtime</scope>
         </dependency>
 
         <dependency>
@@ -62,7 +62,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.4</version>
+                <version>3.5.2</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
