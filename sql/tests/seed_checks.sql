@@ -133,11 +133,13 @@ SELECT pg_temp.check('S36 notes are verbatim {text, source} objects',
 SELECT pg_temp.check('S37 Linda keeps her note ("attention accounts")',
     (SELECT n.body ->> 'text' FROM note n JOIN member m USING (member_id) WHERE m.email = 'linda@owusuco.com'),
     'Invoice to the company, attention accounts'::text);
-SELECT pg_temp.check('S38 audit: 45 booking + 3 price inserts, all by system:seed',
+-- Only the seed's own entries: later runs (e.g. the Java demo) add audit rows of their own.
+SELECT pg_temp.check('S38 audit: the seed recorded 45 booking + 3 price inserts as system:seed',
     (SELECT count(*) FILTER (WHERE table_name = 'booking') || '+' || count(*) FILTER (WHERE table_name = 'plan_price')
-            || ' by ' || string_agg(DISTINCT changed_by, ',')
-     FROM audit_log),
-    '45+3 by system:seed'::text);
+            || ' ' || string_agg(DISTINCT action, ',')
+     FROM audit_log
+     WHERE changed_by = 'system:seed'),
+    '45+3 INSERT'::text);
 
 \echo '--- All seed checks passed --------------------------------------------'
 
