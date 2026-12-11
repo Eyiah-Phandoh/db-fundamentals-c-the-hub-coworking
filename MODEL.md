@@ -1,6 +1,6 @@
 # The Hub Coworking: Data Model
 
-Draft data model for The Hub Coworking, written **before any schema**. It contains:
+Data model for The Hub Coworking. It was drafted **before any schema** and shared for the modelling check-in (ambiguity log A-01 to A-20), then revised from the reviewer's feedback, still before the schema (A-21 to A-23). Decisions made while building, and the ERD and rule changes that came with them, were added as they arose (A-24 to A-29), so this file stays the single record of the model as built. It contains:
 
 1. What the business needs (from the brief and `BUSINESS_QUESTIONS.md`)
 2. Data-quality findings from the sample exports
@@ -302,6 +302,8 @@ erDiagram
 ## 7. Ambiguity log
 
 Each item is something the brief or data left unclear, with the decision and why. Decisions with listed alternatives were chosen by the project owner from those options. Items with no alternatives (A-19, A-20) follow directly from the data.
+
+Entries A-01 to A-23 were settled before the schema was written (A-09 and A-15 later gained cross-references only). A-24 to A-29 were added during the build, each in the commit that implemented it.
 
 | ID | Ambiguity | Decision | Why | Alternatives considered |
 |---|---|---|---|---|
