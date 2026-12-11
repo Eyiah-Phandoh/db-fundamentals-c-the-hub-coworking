@@ -10,8 +10,12 @@ import org.amalitech.hub.exception.SqlExceptionTranslator;
  * Runs a unit of work in one database transaction.
  *
  * <p>For each call: open a connection, turn auto-commit off, name the audit actor, run the work,
- * then commit; on any failure roll back and rethrow. The connection is always closed. Every DAO
- * used inside the work shares this connection, so their changes succeed or fail together.
+ * then commit; if naming the actor, the work or the commit fails, roll back and rethrow. The
+ * connection is always closed. Every DAO used inside the work shares this connection, so their
+ * changes succeed or fail together.
+ *
+ * <p>One edge case: if closing the connection fails <i>after</i> a successful commit, the caller
+ * gets an exception although the work is committed.
  *
  * <pre>{@code
  * Member saved = transactions.inTransaction("Manager",
@@ -39,6 +43,9 @@ public final class TransactionRunner {
     public <T> T inTransaction(String actor, TransactionWork<T> work) {
         Objects.requireNonNull(work, "work");
         try (Connection connection = connections.open()) {
+            // Deliberately outside the rollback block: if this fails, no transaction has started,
+            // so there is nothing to roll back (and rollback() on an auto-commit connection would
+            // itself throw). try-with-resources still closes the connection.
             connection.setAutoCommit(false);
             try {
                 AuditActor.apply(connection, actor);
@@ -46,14 +53,18 @@ public final class TransactionRunner {
                 connection.commit();
                 return result;
             } catch (SQLException e) {
+                // Naming the actor, the work or the commit failed: roll back, then rethrow.
                 rollback(connection, e);
                 throw translator.translate(e);
             } catch (RuntimeException | Error e) {
+                // Same, for unchecked failures (e.g. a malformed actor, a DAO's own exception).
                 rollback(connection, e);
                 throw e;
             }
         } catch (SQLException e) {
-            // Opening, configuring or closing the connection failed.
+            // Opening the connection, turning auto-commit off, or closing it failed. A close
+            // failure after a successful commit lands here too: the work IS committed, even
+            // though the caller gets an exception.
             throw translator.translate(e);
         }
     }

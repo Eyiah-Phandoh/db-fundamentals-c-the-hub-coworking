@@ -5,12 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
+import org.amalitech.hub.exception.DataAccessException;
 import org.amalitech.hub.exception.DuplicateEmailException;
 import org.amalitech.hub.exception.MissingActorException;
 import org.amalitech.hub.member.JdbcMemberDao;
@@ -30,6 +35,40 @@ class TransactionRunnerIntegrationTest {
 
     private static Member newMember() {
         return Member.newMember("Runner", "Test", EMAIL, null, false, LocalDate.of(2025, 3, 3));
+    }
+
+    @Test
+    void aFailureWhileNamingTheActorIsRolledBackAndTheWorkNeverRuns() {
+        List<String> calls = new ArrayList<>();
+        // A real connection whose actor statement fails, after auto-commit is already off.
+        ConnectionFactory failingActorSetup = () -> {
+            Connection real = connections.open();
+            return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                    new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                        String name = method.getName();
+                        if (name.equals("rollback") || name.equals("close")) {
+                            calls.add(name);
+                        }
+                        if (name.equals("prepareStatement") && ((String) args[0]).contains("set_config")) {
+                            throw new SQLException("simulated failure while setting the actor", "08006");
+                        }
+                        try {
+                            return method.invoke(real, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+        };
+        boolean[] ran = {false};
+
+        assertThrows(DataAccessException.class, () -> new TransactionRunner(failingActorSetup)
+                .inTransaction("Manager", connection -> {
+                    ran[0] = true;
+                    return null;
+                }));
+
+        assertTrue(!ran[0], "the work never ran");
+        assertEquals(List.of("rollback", "close"), calls, "rolled back, then closed");
     }
 
     @Test
