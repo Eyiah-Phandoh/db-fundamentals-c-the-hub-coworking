@@ -7,3 +7,6 @@
 # Local database credentials (never commit)
 .pgpass
 db.local.properties
+
+# Maven build output
+target/
