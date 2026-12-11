@@ -186,7 +186,7 @@ These are deliberate choices, each recorded in MODEL.md:
 | Constraints, triggers, referential actions | `psql ... -f sql/tests/schema_tests.sql` (45 checks) |
 | Audit trail | `psql ... -f sql/tests/audit_tests.sql` (22 checks) |
 | Seed matches the exports | `psql ... -f sql/tests/seed_checks.sql` (38 checks) |
-| Business answers | `psql ... -f sql/tests/query_checks.sql` (14 checks) |
+| Business answers | `psql ... -f sql/tests/query_checks.sql` (15 checks) |
 | Reconciliation and index | `psql ... -f sql/tests/reconciliation_checks.sql` (12 checks) |
 | Virtual office, no rebuild | `psql ... -f sql/tests/virtual_office_check.sql` (11 checks) |
 | Java layer | `mvn verify` (66 tests) |

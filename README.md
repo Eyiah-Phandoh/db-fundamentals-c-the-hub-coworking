@@ -92,6 +92,8 @@ psql -h localhost -U postgres -d hub_coworking -v month=2025-01-01 -v member_ema
 
 Values are passed as quoted literals (`:'month'`), never pasted into the SQL.
 
+The file is written for `psql` (it uses psql variables, `\if` and `\echo`). To run one query in another client such as IntelliJ, DBeaver or pgAdmin, copy its `SELECT` and replace each `:'variable'` with a quoted literal from the table above, e.g. `'2025-02-01'`.
+
 ## Run the tests
 
 ### SQL checks
@@ -112,7 +114,7 @@ psql -h localhost -U postgres -d hub_coworking -v ON_ERROR_STOP=1 -f sql/tests/v
 | `schema_tests.sql` | 45 | Every constraint, trigger and referential action, including double bookings refused and members who left |
 | `audit_tests.sql` | 22 | Changes are audited with a valid actor; the log is append-only |
 | `seed_checks.sql` | 38 | The seed matches the exports, with every data-quality decision applied |
-| `query_checks.sql` | 14 | Q1–Q5 give the hand-computed answers, including a room nobody booked, a member with no invoices and a member who left |
+| `query_checks.sql` | 15 | Q1–Q5 give the hand-computed answers, including a room nobody booked, a member with no invoices, a member who left, and Q3's desk and all hours |
 | `reconciliation_checks.sql` | 12 | The improvement: wrong invoice amounts are flagged; the index is used |
 | `virtual_office_check.sql` | 11 | The virtual office launches with rows only, with no schema change |
 

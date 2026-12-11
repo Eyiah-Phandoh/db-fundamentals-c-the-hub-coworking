@@ -57,6 +57,11 @@ SELECT pg_temp.check('C04 Q3: 7 members under their allowance, Efua included wit
 SELECT pg_temp.check('C05 Q3: Naa (4 of 4 hours used) is not listed',
     (SELECT count(*) FROM q3_under_used_plans WHERE member = 'Naa Dedei'), 0::bigint);
 
+SELECT pg_temp.check('C15 Q3 also shows desk and all hours (room/desk/all), for both readings of "hours"',
+    (SELECT string_agg(member || ':' || booked_room_hours || '/' || booked_desk_hours || '/' || booked_all_hours, ', ')
+     FROM q3_under_used_plans),
+    'Efua:0/0/0, Bright Asare:4/2/6, Tunde Bello:1/0/1, Nii Armah:3/6/9, Linda Owusu:5/2/7, Zainab Musah:1/5/6, Kojo Anane:2/3/5'::text);
+
 SELECT pg_temp.check('C06 Q4: January RESIDENT 900, February FLEX 300 after the 2025-02-01 change',
     (SELECT string_agg(invoice_no || ' ' || issued_on || ' ' || status || ' ' || plan_on_issue_date || ' from ' || plan_held_from
                        || ' until ' || coalesce(plan_held_until::text, 'now') || ' fee ' || monthly_fee || ' amount ' || amount

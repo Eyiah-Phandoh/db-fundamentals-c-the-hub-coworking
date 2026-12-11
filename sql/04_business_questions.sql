@@ -13,6 +13,11 @@
 --
 -- Run (from the repository root, after sql/build.sql):
 --   psql -h localhost -U postgres -d hub_coworking -f sql/04_business_questions.sql
+--
+-- This file is for psql: it uses psql variables, \if and \echo. To run a
+-- query in another client (IntelliJ, DBeaver, pgAdmin), copy its SELECT
+-- and replace :'month', :'member_email', :'plan_email' and :'on_date' with
+-- quoted literals, e.g. '2025-02-01'. The defaults are set just below.
 -- =====================================================================
 
 \set ON_ERROR_STOP on
@@ -36,8 +41,7 @@
 
 -- ---------------------------------------------------------------------
 -- Q1. How well is each room used?
--- Note: for every room (including rooms nobody booked), the hours booked
--- in the month as a share of its available hours (weekdays 09:00-17:00).
+-- Note: every room, including unbooked ones: hours booked in the month / weekday 09:00-17:00 hours.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TEMP VIEW q1_room_utilisation AS
 WITH available_hour AS (          -- every bookable hour in the month
@@ -53,7 +57,7 @@ SELECT r.name                                                            AS room
        (SELECT count(*) FROM available_hour)                             AS available_hours,
        count(a.slot)                                                     AS booked_hours,
        round(100.0 * count(a.slot) / (SELECT count(*) FROM available_hour), 2) AS utilisation_pct
-FROM hub.resource r
+FROM hub.resource r              -- starts from rooms, so a room nobody booked shows 0
 LEFT JOIN hub.booking b
        ON b.resource_id = r.resource_id
 LEFT JOIN available_hour a
@@ -68,8 +72,7 @@ TABLE q1_room_utilisation;
 
 -- ---------------------------------------------------------------------
 -- Q2. How much revenue does each member bring?
--- Note: invoiced amounts (ISSUED or PAID) per member for the previous
--- month and the month, with a total; members with no invoices show 0.
+-- Note: invoiced amount per member for the previous month, the month and in total; 0 when none.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TEMP VIEW q2_member_revenue AS
 SELECT concat_ws(' ', m.first_name, m.last_name)                                         AS member,
@@ -77,7 +80,7 @@ SELECT concat_ws(' ', m.first_name, m.last_name)                                
        coalesce(sum(i.amount) FILTER (WHERE i.billing_month < :'month'::date), 0)         AS previous_month_ghs,
        coalesce(sum(i.amount) FILTER (WHERE i.billing_month = :'month'::date), 0)         AS month_ghs,
        coalesce(sum(i.amount), 0)                                                         AS total_ghs
-FROM hub.member m
+FROM hub.member m                -- every member; invoices of any status (ISSUED or PAID) count
 LEFT JOIN hub.invoice i
        ON i.member_id = m.member_id
       AND i.billing_month IN ((:'month'::date - interval '1 month')::date, :'month'::date)
@@ -90,37 +93,48 @@ TABLE q2_member_revenue;
 
 -- ---------------------------------------------------------------------
 -- Q3. Which members are barely using what they pay for?
--- Note: members who booked fewer room hours in the month than their plan
--- (as held on the month's last day, the invoice date) includes; members
--- with no bookings at all are included with 0 hours.
+-- Note: members whose room hours in the month fall below their plan's included room hours (desk and all hours shown too).
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TEMP VIEW q3_under_used_plans AS
 WITH period AS (
     SELECT tsrange(:'month'::date, (:'month'::date + interval '1 month')::date) AS month_range,
            (:'month'::date + interval '1 month - 1 day')::date                  AS last_day
 ),
-room_hours AS (                   -- room hours each member booked inside the month
+booked AS (                       -- hours each member booked inside the month, clipped to it
     SELECT b.member_id,
-           sum(extract(epoch FROM upper(b.booked_during * p.month_range)
-                                - lower(b.booked_during * p.month_range)) / 3600)::integer AS booked_hours
+           r.resource_type,
+           extract(epoch FROM upper(b.booked_during * p.month_range)
+                            - lower(b.booked_during * p.month_range)) / 3600 AS hours
     FROM hub.booking b
-    JOIN hub.resource r ON r.resource_id = b.resource_id AND r.resource_type = 'ROOM'
+    JOIN hub.resource r ON r.resource_id = b.resource_id
     CROSS JOIN period p
     WHERE b.booked_during && p.month_range
-    GROUP BY b.member_id
+),
+member_hours AS (
+    SELECT member_id,
+           coalesce(sum(hours) FILTER (WHERE resource_type = 'ROOM'), 0)::integer AS room_hours,
+           coalesce(sum(hours) FILTER (WHERE resource_type = 'DESK'), 0)::integer AS desk_hours,
+           sum(hours)::integer                                                   AS all_hours
+    FROM booked
+    GROUP BY member_id
 )
-SELECT concat_ws(' ', m.first_name, m.last_name)           AS member,
-       pl.code                                              AS plan,
+SELECT concat_ws(' ', m.first_name, m.last_name)            AS member,
+       pl.code                                               AS plan,
        pp.included_room_hours,
-       coalesce(rh.booked_hours, 0)                         AS booked_room_hours,
-       pp.included_room_hours - coalesce(rh.booked_hours, 0) AS unused_room_hours
+       coalesce(h.room_hours, 0)                             AS booked_room_hours,
+       pp.included_room_hours - coalesce(h.room_hours, 0)    AS unused_room_hours,
+       coalesce(h.desk_hours, 0)                             AS booked_desk_hours,  -- context: the other reading
+       coalesce(h.all_hours, 0)                              AS booked_all_hours    -- of "hours" (A-03)
 FROM hub.member m
 CROSS JOIN period p
+-- The plan held on the month's last day, the invoice date (A-28); a member
+-- who left before then holds none and is not listed (A-29).
 JOIN hub.member_plan mp ON mp.member_id = m.member_id AND mp.valid_during @> p.last_day
 JOIN hub.plan pl        ON pl.plan_id = mp.plan_id
 JOIN hub.plan_price pp  ON pp.plan_id = mp.plan_id AND pp.valid_during @> p.last_day
-LEFT JOIN room_hours rh ON rh.member_id = m.member_id
-WHERE coalesce(rh.booked_hours, 0) < pp.included_room_hours
+LEFT JOIN member_hours h ON h.member_id = m.member_id   -- no bookings at all = 0 hours, still listed
+-- Plans include ROOM hours only, so the allowance is compared with room hours (A-03).
+WHERE coalesce(h.room_hours, 0) < pp.included_room_hours
 ORDER BY unused_room_hours DESC, member;
 
 \echo ''
@@ -129,9 +143,7 @@ TABLE q3_under_used_plans;
 
 -- ---------------------------------------------------------------------
 -- Q4. Reconstruct an invoice, for a dispute.
--- Note: the member's invoices for the previous month and the month, each
--- with the plan, plan period and price in force on its issue date, and
--- how much the amount changed from the previous invoice.
+-- Note: the member's invoices for the previous month and the month, with the plan and price in force when each was issued.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TEMP VIEW q4_invoice_reconstruction AS
 SELECT i.invoice_no,
@@ -147,9 +159,9 @@ SELECT i.invoice_no,
        i.amount - lag(i.amount) OVER (ORDER BY i.billing_month)  AS change_from_previous
 FROM hub.invoice i
 JOIN hub.member m       ON m.member_id = i.member_id
-JOIN hub.plan_price pp  ON pp.plan_price_id = i.plan_price_id
+JOIN hub.plan_price pp  ON pp.plan_price_id = i.plan_price_id   -- the price version it was raised under
 JOIN hub.plan pl        ON pl.plan_id = pp.plan_id
-JOIN hub.member_plan mp ON mp.member_id = i.member_id AND mp.valid_during @> i.issued_on
+JOIN hub.member_plan mp ON mp.member_id = i.member_id AND mp.valid_during @> i.issued_on  -- the period held then
 WHERE m.email = lower(:'member_email')
   AND i.billing_month IN ((:'month'::date - interval '1 month')::date, :'month'::date)
 ORDER BY i.billing_month;
