@@ -11,6 +11,9 @@ import java.util.Optional;
  */
 public interface BookingDao {
 
+    /** The longest window {@link #findByResource} accepts: a month, read as one schedule. */
+    int MAX_RESOURCE_WINDOW_DAYS = 31;
+
     /**
      * Saves a new booking.
      *
@@ -23,13 +26,26 @@ public interface BookingDao {
 
     Optional<Booking> findById(int id);
 
-    /** Every booking, earliest first. */
+    /**
+     * Every booking, earliest first. Unbounded: it returns every row, which suits the Hub's size
+     * (tens of bookings). If volumes grow, read by resource and window, or add a paged variant.
+     */
     List<Booking> findAll();
 
-    /** A member's bookings, earliest first. */
+    /**
+     * A member's bookings, earliest first. Unbounded: it returns all of the member's bookings,
+     * which suits the Hub's size. If a member's history grows large, add a windowed variant.
+     */
     List<Booking> findByMember(int memberId);
 
-    /** A resource's bookings that overlap the window, earliest first: its schedule for that period. */
+    /**
+     * A resource's bookings that overlap the window, earliest first: its schedule for that period.
+     *
+     * <p>Bounded: the window may be at most {@value #MAX_RESOURCE_WINDOW_DAYS} days, so one call
+     * returns at most a month of one resource's bookings. Read longer periods a month at a time.
+     *
+     * @throws IllegalArgumentException if the window is longer than {@value #MAX_RESOURCE_WINDOW_DAYS} days
+     */
     List<Booking> findByResource(int resourceId, TimeSlot window);
 
     /**

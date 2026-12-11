@@ -23,7 +23,10 @@ public interface MemberDao {
     /** Finds a member by email, ignoring case. */
     Optional<Member> findByEmail(String email);
 
-    /** Every member, ordered by id. */
+    /**
+     * Every member, ordered by id. Unbounded: it returns every row, which suits the Hub's size
+     * (a handful of members). If membership grows large, add a paged variant.
+     */
     List<Member> findAll();
 
     /**

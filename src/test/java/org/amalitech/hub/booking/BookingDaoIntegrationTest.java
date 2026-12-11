@@ -101,6 +101,22 @@ class BookingDaoIntegrationTest extends RolledBackDatabaseTest {
     }
 
     @Test
+    void findByResourceAcceptsAWholeMonthOfThirtyOneDays() {
+        Booking inMarch = book(nii, roomA, MARCH_4_11AM, 1);
+        TimeSlot march = new TimeSlot(LocalDateTime.of(2025, 3, 1, 0, 0), LocalDateTime.of(2025, 4, 1, 0, 0));
+
+        assertEquals(List.of(inMarch), bookings.findByResource(roomA, march));
+    }
+
+    @Test
+    void findByResourceRefusesAWindowLongerThanThirtyOneDaysBeforeQuerying() {
+        TimeSlot thirtyTwoDays = TimeSlot.of(LocalDateTime.of(2025, 3, 1, 0, 0), 32 * 24);
+
+        // IllegalArgumentException, not a DataAccessException: refused in Java, no SQL sent.
+        assertThrows(IllegalArgumentException.class, () -> bookings.findByResource(roomA, thirtyTwoDays));
+    }
+
+    @Test
     void findAllIsOrderedByStart() {
         List<Booking> all = bookings.findAll();
 

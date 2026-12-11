@@ -109,6 +109,10 @@ public final class JdbcBookingDao implements BookingDao {
     @Override
     public List<Booking> findByResource(int resourceId, TimeSlot window) {
         Objects.requireNonNull(window, "window");
+        if (window.hours() > MAX_RESOURCE_WINDOW_DAYS * 24L) {
+            throw new IllegalArgumentException("a schedule window may be at most " + MAX_RESOURCE_WINDOW_DAYS
+                    + " days; this one is " + window.hours() + " hours");
+        }
         return query(FIND_BY_RESOURCE_SQL, statement -> {
             statement.setInt(1, resourceId);
             bindSlot(statement, 2, window);
