@@ -241,7 +241,7 @@ erDiagram
     STAFF ||--o{ NOTE : "written_by_staff_id"
 ```
 
-### Normalisation notes (detail in `DESIGN.md` later)
+### Normalisation notes (full argument in [DESIGN.md](DESIGN.md#1-normalisation))
 
 - **1NF:** one value per column. A multi-hour booking is a single range, not a list of hours. Notes are a JSON *document* about one subject, stored as one value. They are never searched as if they were columns.
 - **2NF:** every table has a single-column surrogate PK, except `plan_feature`, whose two key columns are its only columns. So there are no partial dependencies.
@@ -311,7 +311,7 @@ Each item is something the brief or data left unclear, with the decision and why
 | A-06 | When invoices are raised (no date in `invoices.csv`) | **The last day of the billing month** | It is the only reading consistent with every invoice. Bright's January invoice is STUDIO (changed 01-15), Zainab's is RESIDENT (changed 02-01). | First of month (contradicts Bright's 2000) |
 | A-07 | Opening hours (weekdays 09:00–17:00): rule or reporting assumption | **Not enforced in the schema.** Used only in Q1's availability calculation. | It defines availability for utilisation. Opening hours can change (e.g. Saturday opening) without needing a migration. | CHECK constraint on weekdays and hours |
 | A-08 | What an invoice stores | **Amount as issued + `plan_price_id`** (member, issued date, status) | The amount is a legal fact as issued. The price version pins plan and fee, and the plan period is found by date. This avoids a transitive dependency (3NF). Consistency with the member's plan is enforced by a trigger (A-23). | Composite FKs to member plan; no FKs, derive everything by date; invoice lines |
-| A-09 | Where the free-form notes live | **A `note` table in PostgreSQL with a JSONB body**, about a member or a company | Varied shape without a second system. Still joinable and backed up with everything else. Recurring rules become real columns (`bills_to_company`). Full argument in `DESIGN.md`. | TEXT body; separate document store |
+| A-09 | Where the free-form notes live | **A `note` table in PostgreSQL with a JSONB body**, about a member or a company | Varied shape without a second system. Still joinable and backed up with everything else. Recurring rules become real columns (`bills_to_company`). Full argument in [DESIGN.md](DESIGN.md#3-where-the-free-form-notes-live). | TEXT body; separate document store |
 | A-10 | Price history ("who changed a price and when") | **`plan_price` versions with validity periods**, plus audit | An old invoice must be explainable after a price change, and the actor is recorded. | Overwrite price + audit only (loses easy reconstruction) |
 | A-11 | How the virtual office fits without a rebuild | **`feature` + `plan_feature` (M:N).** Existing plans get DESK_ACCESS + ROOM_ACCESS. A virtual plan gets BUSINESS_ADDRESS + MAIL_HANDLING (and ROOM_ACCESS if the Hub chooses). | A new kind of plan is new **rows**, not new columns or tables. Mail-item tracking, if needed later, is a purely additive table. | Category + boolean columns; subtype tables |
 | A-12 | May a member without DESK_ACCESS book a desk | **No. Enforced by a booking trigger** checking the plan in force on the booking date | It's the business meaning of "no physical desk", and the database should enforce it, not staff memory. No sample booking is affected. | Document only; defer until launch |
