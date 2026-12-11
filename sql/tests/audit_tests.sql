@@ -5,6 +5,10 @@
 -- and when, that a change without a valid actor is refused, and that
 -- the audit log cannot be rewritten.
 --
+-- Works on an empty or a seeded database: every statement touches only
+-- the test's own rows, and only audit entries written during this run
+-- are counted.
+--
 -- Runs in one transaction that is ROLLED BACK. Run after
 -- sql/01_schema.sql and sql/02_audit.sql:
 --   psql -h localhost -U postgres -d hub_coworking -v ON_ERROR_STOP=1 -f sql/tests/audit_tests.sql
@@ -78,6 +82,12 @@ CREATE FUNCTION pg_temp.audit_count() RETURNS bigint LANGUAGE sql AS
 CREATE FUNCTION pg_temp.last_audit() RETURNS hub.audit_log LANGUAGE sql AS
     $$ SELECT * FROM hub.audit_log ORDER BY audit_id DESC LIMIT 1 $$;
 
+-- Test-scoped lookups.
+CREATE FUNCTION pg_temp.tp() RETURNS integer LANGUAGE sql AS
+    $$ SELECT plan_id FROM hub.plan WHERE code = 'T_PHYS' $$;
+CREATE FUNCTION pg_temp.tb() RETURNS integer LANGUAGE sql AS
+    $$ SELECT b.booking_id FROM hub.booking b JOIN hub.member m USING (member_id) WHERE m.email = 'ama@test.example' $$;
+
 CREATE FUNCTION pg_temp.m(p_email text) RETURNS integer LANGUAGE sql AS
     $$ SELECT member_id FROM hub.member WHERE email = p_email $$;
 CREATE FUNCTION pg_temp.r(p_name text) RETURNS integer LANGUAGE sql AS
@@ -88,6 +98,9 @@ CREATE FUNCTION pg_temp.s() RETURNS integer LANGUAGE sql AS
 -- ---------------------------------------------------------------------
 -- Fixture data (rolled back at the end)
 -- ---------------------------------------------------------------------
+
+-- Audit entries before the tests start: later counts are relative to this.
+CREATE TEMP TABLE baseline ON COMMIT DROP AS SELECT coalesce(max(audit_id), 0) AS audit_id FROM hub.audit_log;
 
 SELECT pg_temp.act_as('system:audit-tests');
 
@@ -115,13 +128,13 @@ SELECT pg_temp.expect_true('A02 the INSERT is logged: table, key, actor, new row
         AND a.action = 'INSERT'
         AND a.changed_by = 'Test Manager'
         AND a.old_row IS NULL
-        AND a.row_pk = (SELECT booking_id::text FROM hub.booking)
+        AND a.row_pk = pg_temp.tb()::text
         AND a.new_row ->> 'booked_during' = '["2025-02-03 10:00:00","2025-02-03 11:00:00")'
         AND a.changed_at IS NOT NULL
      FROM pg_temp.last_audit() a));
 
 SELECT pg_temp.expect_ok('A03 the booking is moved an hour later',
-    $q$ UPDATE hub.booking SET booked_during = tsrange('2025-02-03 11:00', '2025-02-03 12:00') $q$);
+    $q$ UPDATE hub.booking SET booked_during = tsrange('2025-02-03 11:00', '2025-02-03 12:00') WHERE booking_id = pg_temp.tb() $q$);
 
 SELECT pg_temp.expect_true('A04 the UPDATE is logged with the old and the new time',
     (SELECT a.action = 'UPDATE'
@@ -132,13 +145,13 @@ SELECT pg_temp.expect_true('A04 the UPDATE is logged with the old and the new ti
 DO $$
 DECLARE v_before bigint := pg_temp.audit_count();
 BEGIN
-    UPDATE hub.booking SET booked_during = booked_during;  -- touches the row, changes nothing
+    UPDATE hub.booking SET booked_during = booked_during WHERE booking_id = pg_temp.tb();  -- touches the row, changes nothing
     PERFORM pg_temp.expect_true('A05 an UPDATE that changes nothing is not logged', pg_temp.audit_count() = v_before);
 END;
 $$;
 
 SELECT pg_temp.expect_ok('A06 a price is changed by staff',
-    $q$ UPDATE hub.plan_price SET monthly_fee = 550 $q$);
+    $q$ UPDATE hub.plan_price SET monthly_fee = 550 WHERE plan_id = pg_temp.tp() $q$);
 
 SELECT pg_temp.expect_true('A07 the price change is logged with old fee 500 and new fee 550',
     (SELECT a.table_name = 'plan_price'
@@ -149,7 +162,7 @@ SELECT pg_temp.expect_true('A07 the price change is logged with old fee 500 and 
      FROM pg_temp.last_audit() a));
 
 SELECT pg_temp.expect_ok('A08 the booking is deleted',
-    $q$ DELETE FROM hub.booking $q$);
+    $q$ DELETE FROM hub.booking WHERE booking_id = pg_temp.tb() $q$);
 
 SELECT pg_temp.expect_true('A09 the DELETE is logged with the old row and no new row',
     (SELECT a.action = 'DELETE' AND a.old_row IS NOT NULL AND a.new_row IS NULL
@@ -165,18 +178,18 @@ SELECT pg_temp.expect_error('A10 a booking with no app.user set is refused',
     '42501');
 
 SELECT pg_temp.expect_true('A11 ...and the refused booking was not saved',
-    NOT EXISTS (SELECT 1 FROM hub.booking));
+    pg_temp.tb() IS NULL);
 
 SELECT pg_temp.act_as('Manger');
 
 SELECT pg_temp.expect_error('A12 a misspelled staff name ("Manger") is refused',
-    $q$ UPDATE hub.plan_price SET monthly_fee = 600 $q$,
+    $q$ UPDATE hub.plan_price SET monthly_fee = 600 WHERE plan_id = pg_temp.tp() $q$,
     '42501');
 
 SELECT pg_temp.act_as('system:');
 
 SELECT pg_temp.expect_error('A13 "system:" with no job name is refused',
-    $q$ UPDATE hub.plan_price SET monthly_fee = 600 $q$,
+    $q$ UPDATE hub.plan_price SET monthly_fee = 600 WHERE plan_id = pg_temp.tp() $q$,
     '42501');
 
 SELECT pg_temp.act_as('system:seed');
@@ -191,7 +204,7 @@ SELECT pg_temp.expect_true('A15 ...and it is logged as "system:seed"',
 SELECT pg_temp.act_as('');
 
 SELECT pg_temp.expect_ok('A16 tables that are not audited (member) need no actor',
-    $q$ UPDATE hub.member SET last_name = 'Renamed' $q$);
+    $q$ UPDATE hub.member SET last_name = 'Renamed' WHERE email = 'ama@test.example' $q$);
 
 \echo '--- Refused changes leave no trace ------------------------------------'
 
@@ -226,7 +239,7 @@ SELECT pg_temp.expect_true('A22 the trail is intact: 6 entries (2 price + 4 book
     (SELECT count(*) = 6
         AND count(*) FILTER (WHERE table_name = 'plan_price') = 2
         AND count(*) FILTER (WHERE table_name = 'booking') = 4
-     FROM hub.audit_log));
+     FROM hub.audit_log WHERE audit_id > (SELECT audit_id FROM baseline)));
 
 \echo '--- All audit tests passed; rolling back test data -------------------'
 
