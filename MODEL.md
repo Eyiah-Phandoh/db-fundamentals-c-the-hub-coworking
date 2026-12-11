@@ -38,10 +38,10 @@ These are the problems the current spreadsheet causes, and what the model does a
 |---|---|---|---|
 | F1 | **A double booking exists.** | `bookings.csv` #44 (Nii Armah) and #45 (Zainab Musah): both Room A, 2025-02-20 11:00 | An exclusion constraint on `booking` makes overlap impossible. #45 is rejected at seed time and reported (A-02). |
 | F2 | **One member under two identities.** | #46 is `LINDA@owusuco.com` with no company. Every other row of hers is `linda@owusuco.com`, Owusu & Co. | Email unique regardless of case (`lower(email)`). Member details are stored once, so they can't drift. |
-| F3 | **Member details repeated on every booking** (name, company, email, notes, plan). | All 46 rows | Violates 2NF/3NF: these depend on the member, not the booking. Moved to `member`, `company` and `member_note`. |
+| F3 | **Member details repeated on every booking** (name, company, email, notes, plan). | All 46 rows | Violates 2NF/3NF: these depend on the member, not the booking. Moved to `member`, `company` and `note`. |
 | F4 | **"current_plan" overwrites history.** | Zainab's February bookings say FLEX, but her January invoice (900) is RESIDENT. Bright changed RESIDENT → STUDIO on 2025-01-15. | Plans are held as dated periods in `member_plan`, never overwritten. |
 | F5 | **Prices exist only as today's values.** | `plans.csv` has one row per plan, with no dates | Prices are versioned in `plan_price` with a validity period and the staff member who set them. |
-| F6 | **A member with no activity.** | Efua (`efua@greenghana.org`) has two STUDIO invoices but no bookings, and no name or company on record. | Stored with what we know (A-05). She is the test case for queries that must include inactive members. |
+| F6 | **A member with no activity.** | Efua (`efua@greenghana.org`) has two 2000 GHS invoices but no bookings, no name or company on record, and no entry in `plan_changes.csv`. | Stored with what we know (A-05). Her plan is inferred from her invoices (A-21). She is the test case for queries that must include inactive members. |
 | F7 | **Invoices are raised at month end, on the plan in force that day.** | Bright's January invoice is 2000 (STUDIO, from 01-15). Zainab's January invoice is 900 (RESIDENT) and February is 300 (FLEX, from 02-01). | `invoice.issued_on` is the last day of the billing month (A-06); the plan is the one in force on that date. |
 | F8 | **No overage was charged.** | Every invoice equals the plan's monthly fee; no member exceeded included room hours. | The model can still price overage (`extra_room_hour_fee`), and the reconciliation view (improvement) checks it. |
 | F9 | **Notes mix preferences with business rules.** | "Prefers the window desk" (preference), "Brings a dog on Fridays (approved)" (arrangement), "Invoice to the company, attention accounts" (billing rule) | Notes go to a JSONB note table. The billing rule is promoted to a real column, `member.bills_to_company`. |
@@ -52,9 +52,9 @@ These are the problems the current spreadsheet causes, and what the model does a
 
 ## 3. Conceptual ERD
 
-Entities and relationships only, no attributes.
+Business entities and their relationships only: no attributes, no resolving tables, no technical tables. Many-to-many relationships are shown as many-to-many here. Section 4 shows how they are resolved into tables.
 
-The diagram is drawn in three layers: **reference entities** at the top, **core entities** in the middle, and **history and transaction entities** at the bottom. Every relationship points from parent (one) to child (many).
+The diagram is drawn in three layers: **reference entities** at the top, **core entities** in the middle, and **activity** at the bottom.
 
 ```mermaid
 erDiagram
@@ -67,27 +67,20 @@ erDiagram
 
     %% Layer 2: core entities
     MEMBER
-    PLAN_FEATURE
     PLAN_PRICE
 
-    %% Layer 3: history and transactions
-    MEMBER_PLAN
+    %% Layer 3: activity
     BOOKING
     INVOICE
     NOTE
-    AUDIT_LOG
 
     %% Members and companies
     COMPANY ||--o{ MEMBER : "employs"
 
     %% Plans, features and pricing
-    PLAN ||--o{ PLAN_FEATURE : "includes"
-    FEATURE ||--o{ PLAN_FEATURE : "is included in"
-    PLAN ||--o{ PLAN_PRICE : "is priced by (over time)"
-
-    %% Plan history
-    MEMBER ||--o{ MEMBER_PLAN : "holds over time"
-    PLAN ||--o{ MEMBER_PLAN : "is held in"
+    MEMBER }o--|{ PLAN : "holds over time"
+    PLAN }o--o{ FEATURE : "includes"
+    PLAN ||--|{ PLAN_PRICE : "is priced by (over time)"
 
     %% Spaces and bookings
     MEMBER ||--o{ BOOKING : "makes"
@@ -102,7 +95,6 @@ erDiagram
     COMPANY |o--o{ NOTE : "is described by"
 
     %% Staff accountability
-    STAFF ||--o{ MEMBER_PLAN : "records"
     STAFF ||--o{ PLAN_PRICE : "sets"
     STAFF ||--o{ NOTE : "writes"
 ```
@@ -112,20 +104,29 @@ erDiagram
 | Relationship | Cardinality | Notes |
 |---|---|---|
 | Company – Member | 1 : 0..N, member side optional | A freelancer has no company. |
-| Member – Plan | **M : N over time**, resolved by `MEMBER_PLAN` | A member has exactly one plan on any date and many over their life. |
+| Member – Plan | **M : N over time** | A member has exactly one plan on any date and one or more over their life. A plan is held by any number of members. |
+| Plan – Feature | **M : N** | A plan includes several features, and a feature belongs to several plans. This is how the virtual office fits without a rebuild (A-11). |
 | Plan – Price | 1 : 1..N over time | Exactly one price version is valid for a plan on any date. |
-| Plan – Feature | **M : N**, resolved by `PLAN_FEATURE` | This is how the virtual office fits without a rebuild (A-11). |
 | Member – Booking | 1 : 0..N | |
 | Resource – Booking | 1 : 0..N | No two bookings of one resource may overlap. |
 | Member – Invoice | 1 : 0..N | At most one invoice per member per billing month. |
-| Price version – Invoice | 1 : 0..N | The invoice pins the exact plan and fee it was raised under. |
+| Price version – Invoice | 1 : 0..N | The invoice records the plan and fee it was raised under, and that price must belong to the member's plan on the invoice date (section 5). |
 | Member / Company – Note | 1 : 0..N | Each note is about exactly one member **or** one company. |
-| Staff – changes | 1 : 0..N | Who recorded a plan change, set a price, or wrote a note. |
-| Audit log | standalone | References changed rows by table name and key, and stores the actor's name as text. It has no FKs, so an audit entry survives any later change or deletion of the rows and people it describes. |
+| Staff – Price / Note | 1 : 0..N | Who set a price or wrote a note. Staff also record plan changes, which the logical model holds on the member-plan period. |
+
+The audit requirement ("who changed a booking or price, and when") is a technical concern, not a business entity. It appears as `AUDIT_LOG` in the logical ERD.
 
 ---
 
 ## 4. Logical ERD
+
+From conceptual to logical, three tables are added:
+
+| Table | Why it exists |
+|---|---|
+| `MEMBER_PLAN` | Resolves Member – Plan (M:N over time). Each row is one period a member held one plan, with the staff member who recorded it. |
+| `PLAN_FEATURE` | Resolves Plan – Feature (M:N). |
+| `AUDIT_LOG` | Technical table for the audit need: who changed a booking or price, and when. |
 
 Keys: PK = primary key, FK = foreign key, UK = unique. `[)` ranges are half-open: they include the start and exclude the end.
 
@@ -245,7 +246,7 @@ erDiagram
 - **1NF:** one value per column. A multi-hour booking is a single range, not a list of hours. Notes are a JSON *document* about one subject, stored as one value. They are never searched as if they were columns.
 - **2NF:** every table has a single-column surrogate PK, except `plan_feature`, whose two key columns are its only columns. So there are no partial dependencies.
 - **3NF:** member details depend only on `member`, plan pricing only on `plan_price`, plan membership only on `member_plan`.
-  - `invoice` stores `plan_price_id` but **not** `plan_id` or a member-plan period. The plan comes from the price version (`plan_price.plan_id`), and the period comes from the date. This avoids a transitive dependency.
+  - `invoice` stores `plan_price_id` but **not** `plan_id` or a member-plan period. The plan comes from the price version (`plan_price.plan_id`), and the period comes from the date. This avoids a transitive dependency. Because no FK can say "this price belongs to the plan held on that date", a trigger enforces it (section 5, A-23).
 - **The stored invoice amount is intentional, not a denormalisation slip.** An issued invoice is a legal document. Its amount is a fact as issued and must not change if prices or usage are corrected later. The reconciliation view (improvement) checks it against the price and usage.
 
 ### Referential actions (each one is a business rule)
@@ -274,6 +275,7 @@ erDiagram
 | One price per plan at any date | `EXCLUDE USING gist (plan_id WITH =, valid_during WITH &&)` on `plan_price`. |
 | A member may only book a resource type their plan allows (a virtual-office member can't take a desk) | Trigger on `booking`: the member's plan on the booking date must include `DESK_ACCESS` (desks) or `ROOM_ACCESS` (rooms). |
 | One invoice per member per month | `UNIQUE (member_id, billing_month)`, with `billing_month` the first day of its month. |
+| An invoice's price belongs to the plan the member held when it was raised | Trigger on `invoice` (BEFORE INSERT/UPDATE): refuses the row unless `plan_price.plan_id` equals the plan in the member's `member_plan` period containing `issued_on`, **and** `issued_on` falls within the price version's `valid_during`. The reconciliation view (improvement) adds a second layer: it reports any invoice whose **amount** differs from the fee plus overage (A-23). |
 | One identity per email | `UNIQUE INDEX ON member (lower(email))`. |
 | Billing to a company requires a company | CHECK `NOT bills_to_company OR company_id IS NOT NULL`. |
 | Leaving is consistent | CHECK `(status = 'LEFT') = (left_on IS NOT NULL)` and `left_on >= joined_on`. |
@@ -287,7 +289,7 @@ erDiagram
 
 | Question | Path through the model |
 |---|---|
-| Q1. Room utilisation in February, including unbooked rooms | `resource` (ROOM) **LEFT JOIN** February `booking` hours ÷ available hours (weekdays 09:00–17:00 in February, generated with `generate_series`). |
+| Q1. Room utilisation in February, including unbooked rooms | `resource` (ROOM) **LEFT JOIN** February `booking` hours ÷ available hours (weekdays 09:00–17:00 in February, generated with `generate_series`). The query starts from `resource`, so a room with no bookings shows 0%. The sample data has no unbooked room (A-22), so this case is tested by adding a room inside a rolled-back transaction. |
 | Q2. Revenue per member, January and February | `member` **LEFT JOIN** `invoice` for those billing months, summed per month. |
 | Q3. Members booking fewer room hours than their plan includes | `member` → `member_plan` valid in February → `plan_price` valid then (`included_room_hours`), **LEFT JOIN** February ROOM `booking` hours. Members with zero hours (Efua) still appear. |
 | Q4. Zainab's January invoice dispute | `invoice` → `plan_price` → `plan` gives the plan and fee as raised. `member_plan` around `issued_on` shows the RESIDENT → FLEX change on 2025-02-01 that explains February's lower amount. |
@@ -308,7 +310,7 @@ Each item is something the brief or data left unclear, with the decision and why
 | A-05 | Efua's name and company (only her email is known) | `first_name = 'Efua'`, `last_name` NULL, no company | Store only what is evidenced. `greenghana.org` *suggests* a company but proves nothing. | Placeholder full name; infer company from domain |
 | A-06 | When invoices are raised (no date in `invoices.csv`) | **The last day of the billing month** | It is the only reading consistent with every invoice. Bright's January invoice is STUDIO (changed 01-15), Zainab's is RESIDENT (changed 02-01). | First of month (contradicts Bright's 2000) |
 | A-07 | Opening hours (weekdays 09:00–17:00): rule or reporting assumption | **Not enforced in the schema.** Used only in Q1's availability calculation. | It defines availability for utilisation. Opening hours can change (e.g. Saturday opening) without needing a migration. | CHECK constraint on weekdays and hours |
-| A-08 | What an invoice stores | **Amount as issued + `plan_price_id`** (member, issued date, status) | The amount is a legal fact as issued. The price version pins plan and fee, and the plan period is found by date. This avoids a transitive dependency (3NF). | Composite FKs to member plan; no FKs, derive everything by date; invoice lines |
+| A-08 | What an invoice stores | **Amount as issued + `plan_price_id`** (member, issued date, status) | The amount is a legal fact as issued. The price version pins plan and fee, and the plan period is found by date. This avoids a transitive dependency (3NF). Consistency with the member's plan is enforced by a trigger (A-23). | Composite FKs to member plan; no FKs, derive everything by date; invoice lines |
 | A-09 | Where the free-form notes live | **A `note` table in PostgreSQL with a JSONB body**, about a member or a company | Varied shape without a second system. Still joinable and backed up with everything else. Recurring rules become real columns (`bills_to_company`). Full argument in `DESIGN.md`. | TEXT body; separate document store |
 | A-10 | Price history ("who changed a price and when") | **`plan_price` versions with validity periods**, plus audit | An old invoice must be explainable after a price change, and the actor is recorded. | Overwrite price + audit only (loses easy reconstruction) |
 | A-11 | How the virtual office fits without a rebuild | **`feature` + `plan_feature` (M:N).** Existing plans get DESK_ACCESS + ROOM_ACCESS. A virtual plan gets BUSINESS_ADDRESS + MAIL_HANDLING (and ROOM_ACCESS if the Hub chooses). | A new kind of plan is new **rows**, not new columns or tables. Mail-item tracking, if needed later, is a purely additive table. | Category + boolean columns; subtype tables |
@@ -321,3 +323,6 @@ Each item is something the brief or data left unclear, with the decision and why
 | A-18 | Timestamp type for bookings | **`timestamp` (local time)** | One site in Ghana (UTC+0, no DST). Weekday and hour logic stays direct. | `timestamptz` |
 | A-19 | Name of the person in `changed_by = Manager` | A staff row with `display_name = 'Manager'`, `role = 'MANAGER'` | It's the only identity the data gives. | n/a |
 | A-20 | Invoice statuses | **ISSUED, PAID** only | They're the only values in the data. More (e.g. VOID) can be added to the CHECK later if needed. | n/a |
+| A-21 | Efua's plan: she is not in `plan_changes.csv`, and no file states her plan | **Inferred STUDIO, from 2024-12-01** (the A-04 start date), open-ended | Both her invoices are 2000 GHS, which matches only the STUDIO monthly fee, and with no plan change logged she held one plan throughout. This is an **inference** to confirm with the manager, not a recorded fact. Without it, Q3 couldn't compare her (zero) hours to an allowance, and Q5 would return nothing for her. | STUDIO from 2025-01-01 (inconsistent with A-04); no plan period recorded |
+| A-22 | The full room and desk inventory: is there a room nobody booked? | **The resource list is Room A, Room B, Desk 1, Desk 2 and Desk 3, taken from `bookings.csv`.** No source (brief, business questions, README or CSVs) names any other room, so none is invented. The full inventory is a question for the manager. | Q1 must include unbooked rooms. The query guarantees this by starting from `resource` with a LEFT JOIN, so any room added later shows 0%. The case is tested by inserting a room inside a rolled-back transaction, which keeps invented data out of the business records. | Seed a clearly-marked test room; hold until the reviewer confirms a room list |
+| A-23 | Nothing in the FKs forces an invoice's price version to belong to the plan the member held on the invoice date | **A trigger on `invoice`** refuses the row unless the price version's plan matches the member's plan on `issued_on` and the price is valid on that date. **The reconciliation view** (improvement) also reports any invoice whose amount differs from the fee plus overage. | The trigger makes a mismatched invoice impossible to store. The view catches the separate case where the plan is right but the amount is wrong. An FK alone can't express a date-dependent rule. | Reconciliation view only (allows bad rows); composite FKs with a redundant `plan_id` (still can't check the date) |
