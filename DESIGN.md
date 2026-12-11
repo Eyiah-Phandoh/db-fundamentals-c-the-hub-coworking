@@ -4,7 +4,7 @@ This document explains the reasoning behind the design. The model itself lives i
 - the ERDs;
 - the data-quality findings **F1–F11** found in the exports;
 - the rules and where each one is enforced;
-- the ambiguity log **A-01–A-28**.
+- the ambiguity log **A-01–A-29**.
 
 This document cites those entries rather than repeating them. Each claim below names the script or test that proves it.
 
@@ -97,7 +97,7 @@ Then it checks:
 | V08 | A VIRTUAL invoice of 150 + 1 h × 80 = 230.00 is accepted and reconciles as `OK` |
 | V09 | The Q5 query reports FLEX on 10 Feb and VIRTUAL on 10 Mar |
 | V10 | The new price is audited under the staff member who set it |
-| V11 | **The schema's shape is identical before and after:** 14 tables and views, 83 columns, 126 constraints, 8 triggers, 24 indexes |
+| V11 | **The schema's shape is identical before and after:** 14 tables and views, 83 columns, 123 constraints, 10 triggers, 24 indexes |
 
 If the Hub later wants to track individual mail items, that's a new `mail_item` table. It's purely **additive**: nothing existing changes.
 
@@ -152,6 +152,7 @@ The principle: **a rule lives at the lowest layer that can enforce it for every 
 | Who changed a booking or price (A-13, A-25–A-27) | AFTER triggers write `audit_log`. The actor comes from `set_config('app.user', ?, true)`. | Changes made outside Java are audited too. The actor must be a real staff member or `system:<job>`, or the change is refused, so a typo such as "Manger" can't invent a person (F11). The setting is transaction-scoped, so it can't leak between users of a connection. |
 | Case-insensitive unique email (A-17) | Unique index on `lower(email)` | It makes F2 impossible |
 | Member can't be deleted with history (A-15) | `ON DELETE RESTRICT`, surfaced as `ReferencedRecordException` | Members *leave* (`markLeft`); history stays |
+| A member who left holds no plan and can't book (A-29) | Triggers on `member` and `member_plan`, plus `booking_check_access` | It links rows in three tables. Setting `left_on` closes the plan period in the same statement, so every client gets it, not only Java |
 | Valid input shape (blank names, off-hour slots) | Java records `Member`, `TimeSlot` | They fail fast with a clear message **in addition to** the database checks, never instead of them |
 
 ### In the Java layer
@@ -169,7 +170,7 @@ These are deliberate choices, each recorded in MODEL.md:
 
 | Limit | Consequence | Why accepted |
 |---|---|---|
-| **Access is checked when a booking is made or changed, not when a plan changes** (A-24) | A member moving to the virtual office keeps any future desk bookings until staff act (proof check V04 shows existing bookings are left alone) | A plan change should never silently cancel bookings. A query finds the conflicts. |
+| **Access is checked when a booking is made or changed, not when a plan changes** (A-24) | A member moving to the virtual office keeps any future desk bookings until staff act (proof check V04 shows existing bookings are left alone) | A plan change should never silently cancel bookings. A query finds the conflicts. The same holds for bookings made before a member left, for dates after it (A-29). |
 | **Local `timestamp`, not `timestamptz`** (A-18) | Correct only for a single site without daylight saving | The Hub is one site in Ghana (UTC+0, no DST). Weekday and hour logic (Q1) stays direct. A second site in another time zone would need a migration. |
 | **Opening hours aren't enforced** (A-07) | Bookings outside 09:00–17:00 are allowed; Q1 counts only the hours inside | Opening hours change; a constraint would turn a policy change into a migration |
 | **Inferred seed facts** (A-04, A-21, A-22) | Plan start dates, Efua's STUDIO plan and the room list are inferences from the exports | Each is logged as an inference to confirm with the manager, not presented as fact |
@@ -182,10 +183,10 @@ These are deliberate choices, each recorded in MODEL.md:
 
 | Claim | Command (from the repository root, after `sql/build.sql`; see [README.md](README.md)) |
 |---|---|
-| Constraints, triggers, referential actions | `psql ... -f sql/tests/schema_tests.sql` (36 checks) |
+| Constraints, triggers, referential actions | `psql ... -f sql/tests/schema_tests.sql` (45 checks) |
 | Audit trail | `psql ... -f sql/tests/audit_tests.sql` (22 checks) |
 | Seed matches the exports | `psql ... -f sql/tests/seed_checks.sql` (38 checks) |
-| Business answers | `psql ... -f sql/tests/query_checks.sql` (12 checks) |
+| Business answers | `psql ... -f sql/tests/query_checks.sql` (14 checks) |
 | Reconciliation and index | `psql ... -f sql/tests/reconciliation_checks.sql` (12 checks) |
 | Virtual office, no rebuild | `psql ... -f sql/tests/virtual_office_check.sql` (11 checks) |
-| Java layer | `mvn verify` (65 tests) |
+| Java layer | `mvn verify` (66 tests) |

@@ -15,7 +15,10 @@ import java.util.regex.Pattern;
  *
  * @param companyId      the member's company, or null for an independent member
  * @param billsToCompany true when the member's invoices go to their company (needs a company)
- * @param leftOn         the day the member left; set exactly when status is LEFT
+ * @param status         derived by the database from leftOn and never written by the DAO; the
+ *                       constructor keeps the two consistent
+ * @param leftOn         the first day the member is no longer a member; set exactly when status
+ *                       is LEFT
  */
 public record Member(
         Integer id,

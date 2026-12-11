@@ -30,8 +30,8 @@ public final class JdbcMemberDao implements MemberDao {
 
     private static final String INSERT_SQL = """
             INSERT INTO hub.member (first_name, last_name, email, company_id,
-                                    bills_to_company, status, joined_on, left_on)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                    bills_to_company, joined_on, left_on)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             RETURNING member_id""";
 
     private static final String FIND_BY_ID_SQL =
@@ -47,12 +47,12 @@ public final class JdbcMemberDao implements MemberDao {
     private static final String UPDATE_SQL = """
             UPDATE hub.member
                SET first_name = ?, last_name = ?, email = ?, company_id = ?,
-                   bills_to_company = ?, status = ?, joined_on = ?, left_on = ?
+                   bills_to_company = ?, joined_on = ?, left_on = ?
              WHERE member_id = ?""";
 
     private static final String MARK_LEFT_SQL = """
             UPDATE hub.member
-               SET status = 'LEFT', left_on = ?
+               SET left_on = ?
              WHERE member_id = ?
             RETURNING\s""" + COLUMNS;
 
@@ -120,7 +120,7 @@ public final class JdbcMemberDao implements MemberDao {
         }
         try (PreparedStatement statement = connection.prepareStatement(UPDATE_SQL)) {
             bindColumns(statement, member);
-            statement.setInt(9, member.id());
+            statement.setInt(8, member.id());
             if (statement.executeUpdate() == 0) {
                 throw new RecordNotFoundException("Member", member.id());
             }
@@ -177,7 +177,10 @@ public final class JdbcMemberDao implements MemberDao {
         }
     }
 
-    /** Binds the eight data columns, in table order, to parameters 1 to 8. */
+    /**
+     * Binds the seven writable data columns to parameters 1 to 7. {@code status} is not among
+     * them: the database derives it from {@code left_on} (A-29).
+     */
     private static void bindColumns(PreparedStatement statement, Member member) throws SQLException {
         statement.setString(1, member.firstName());
         statement.setString(2, member.lastName());
@@ -188,9 +191,8 @@ public final class JdbcMemberDao implements MemberDao {
             statement.setInt(4, member.companyId());
         }
         statement.setBoolean(5, member.billsToCompany());
-        statement.setString(6, member.status().name());
-        statement.setObject(7, member.joinedOn());
-        statement.setObject(8, member.leftOn(), Types.DATE);
+        statement.setObject(6, member.joinedOn());
+        statement.setObject(7, member.leftOn(), Types.DATE);
     }
 
     private static Member map(ResultSet row) throws SQLException {

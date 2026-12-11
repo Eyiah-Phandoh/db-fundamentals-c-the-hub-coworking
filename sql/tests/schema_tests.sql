@@ -261,9 +261,9 @@ SELECT pg_temp.expect_error('T26 billing to a company without a company is refus
     $q$ INSERT INTO hub.member (first_name, email, bills_to_company, joined_on) VALUES ('Bill', 'bill@test.example', true, '2025-01-01') $q$,
     '23514', 'member_bills_company_ck');
 
-SELECT pg_temp.expect_error('T27 status LEFT without a left_on date is refused',
+SELECT pg_temp.expect_error('T27 status cannot be set directly; it is derived from left_on',
     $q$ UPDATE hub.member SET status = 'LEFT' WHERE email = 'esi@test.example' $q$,
-    '23514', 'member_left_consistent_ck');
+    '428C9');  -- generated_always
 
 SELECT pg_temp.expect_error('T28 deleting a member with history (plan, bookings, invoice) is refused',
     $q$ DELETE FROM hub.member WHERE email = 'ama@test.example' $q$,
@@ -306,6 +306,58 @@ SELECT pg_temp.expect_true('T35 the deleted member''s notes are gone',
 SELECT pg_temp.expect_error('T36 unknown resource type is refused',
     $q$ INSERT INTO hub.resource (name, resource_type) VALUES ('Phone Booth', 'BOOTH') $q$,
     '23514', 'resource_type_ck');
+
+\echo '--- Leaving (A-29) ---------------------------------------------------'
+
+-- Lea holds the physical plan from 1 January and has a room booked for
+-- 10 March. Ren held two plans, the second from 1 February.
+INSERT INTO member (first_name, last_name, email, joined_on) VALUES
+    ('Lea', 'Leaver', 'lea@test.example', '2025-01-01'),
+    ('Ren', 'Later',  'ren@test.example', '2025-01-01');
+INSERT INTO member_plan (member_id, plan_id, valid_during, recorded_by_staff_id)
+SELECT pg_temp.m('lea@test.example'), plan_id, daterange('2025-01-01', NULL), pg_temp.s() FROM plan WHERE code = 'T_PHYS'
+UNION ALL
+SELECT pg_temp.m('ren@test.example'), plan_id, daterange('2025-01-01', '2025-02-01'), pg_temp.s() FROM plan WHERE code = 'T_PHYS'
+UNION ALL
+SELECT pg_temp.m('ren@test.example'), plan_id, daterange('2025-02-01', NULL), pg_temp.s() FROM plan WHERE code = 'T_VIRT';
+INSERT INTO booking (member_id, resource_id, booked_during)
+VALUES (pg_temp.m('lea@test.example'), pg_temp.r('Test Room'), tsrange('2025-03-10 09:00', '2025-03-10 10:00'));
+
+SELECT pg_temp.expect_ok('T37 a member leaves by setting left_on (first day no longer a member)',
+    $q$ UPDATE hub.member SET left_on = '2025-03-01' WHERE email = 'lea@test.example' $q$);
+
+SELECT pg_temp.expect_true('T38 status is derived as LEFT',
+    (SELECT status FROM member WHERE email = 'lea@test.example') = 'LEFT');
+
+SELECT pg_temp.expect_true('T39 leaving closes the open plan period at left_on; history before it is kept',
+    (SELECT string_agg(valid_during::text, ',') FROM member_plan WHERE member_id = pg_temp.m('lea@test.example'))
+    = '[2025-01-01,2025-03-01)');
+
+SELECT pg_temp.expect_error('T40 a booking on left_on is refused',
+    $q$ INSERT INTO hub.booking (member_id, resource_id, booked_during)
+        VALUES (pg_temp.m('lea@test.example'), pg_temp.r('Test Room'), tsrange('2025-03-01 09:00', '2025-03-01 10:00')) $q$,
+    '23514', 'booking_member_left');
+
+SELECT pg_temp.expect_ok('T41 a booking ending exactly when membership ends is allowed',
+    $q$ INSERT INTO hub.booking (member_id, resource_id, booked_during)
+        VALUES (pg_temp.m('lea@test.example'), pg_temp.r('Test Desk'), tsrange('2025-02-28 23:00', '2025-03-01 00:00')) $q$);
+
+SELECT pg_temp.expect_true('T42 a booking made before leaving, for after it, is kept for staff to review (A-24)',
+    EXISTS (SELECT 1 FROM booking WHERE member_id = pg_temp.m('lea@test.example')
+                                    AND booked_during = tsrange('2025-03-10 09:00', '2025-03-10 10:00')));
+
+SELECT pg_temp.expect_error('T43 reopening a plan period past left_on is refused',
+    $q$ UPDATE hub.member_plan SET valid_during = daterange('2025-01-01', NULL)
+        WHERE member_id = pg_temp.m('lea@test.example') $q$,
+    '23514', 'member_plan_within_membership');
+
+SELECT pg_temp.expect_error('T44 leaving before a plan that starts on or after left_on is refused',
+    $q$ UPDATE hub.member SET left_on = '2025-02-01' WHERE email = 'ren@test.example' $q$,
+    '23514', 'member_plan_within_membership');
+
+SELECT pg_temp.expect_true('T45 a refused leave changes nothing',
+    (SELECT status FROM member WHERE email = 'ren@test.example') = 'ACTIVE'
+    AND (SELECT count(*) FROM member_plan WHERE member_id = pg_temp.m('ren@test.example') AND upper_inf(valid_during)) = 1);
 
 \echo '--- All tests passed; rolling back test data -------------------------'
 

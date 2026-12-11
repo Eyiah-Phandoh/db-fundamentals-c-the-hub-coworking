@@ -88,9 +88,12 @@ CREATE TABLE member (
     email             text    NOT NULL,
     company_id        integer,
     bills_to_company  boolean NOT NULL DEFAULT false,
-    status            text    NOT NULL DEFAULT 'ACTIVE',
     joined_on         date    NOT NULL,
     left_on           date,
+    -- Derived from left_on, never set on its own, so the two cannot
+    -- disagree (3NF; A-29).
+    status            text    GENERATED ALWAYS AS
+                          (CASE WHEN left_on IS NULL THEN 'ACTIVE' ELSE 'LEFT' END) STORED,
     CONSTRAINT member_pk                 PRIMARY KEY (member_id),
     CONSTRAINT member_company_fk         FOREIGN KEY (company_id)
         REFERENCES company (company_id) ON DELETE RESTRICT,
@@ -98,14 +101,13 @@ CREATE TABLE member (
     CONSTRAINT member_last_name_ck       CHECK (last_name IS NULL OR btrim(last_name) <> ''),
     CONSTRAINT member_email_format_ck    CHECK (email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
     CONSTRAINT member_bills_company_ck   CHECK (NOT bills_to_company OR company_id IS NOT NULL),
-    CONSTRAINT member_status_ck          CHECK (status IN ('ACTIVE', 'LEFT')),
-    CONSTRAINT member_left_consistent_ck CHECK ((status = 'LEFT') = (left_on IS NOT NULL)),
     CONSTRAINT member_left_after_join_ck CHECK (left_on IS NULL OR left_on >= joined_on)
 );
 -- One identity per email, regardless of case (F2, A-17).
 CREATE UNIQUE INDEX member_email_lower_uk ON member (lower(email));
 COMMENT ON COLUMN member.company_id IS 'NULL = freelancer, no company (A-14)';
 COMMENT ON COLUMN member.bills_to_company IS 'Billing rule promoted out of free-form notes (F9)';
+COMMENT ON COLUMN member.left_on IS 'First day no longer a member; half-open like every period here (A-29)';
 
 CREATE TABLE plan_feature (
     plan_id       integer NOT NULL,
@@ -268,6 +270,7 @@ DECLARE
     v_plan_id        integer;
     v_required       text;
     v_booking_date   date := lower(NEW.booked_during)::date;
+    v_left_on        date;
 BEGIN
     -- BEFORE triggers run ahead of CHECK constraints. A malformed range
     -- (empty or unbounded start) is left for booking_whole_hours_ck to
@@ -282,6 +285,18 @@ BEGIN
 
     IF NOT FOUND THEN
         RETURN NEW;  -- unknown resource: booking_resource_fk reports it
+    END IF;
+
+    -- A member who has left cannot hold any booked time on or after
+    -- left_on, the first day they are no longer a member (A-29).
+    SELECT m.left_on INTO v_left_on
+    FROM member m
+    WHERE m.member_id = NEW.member_id;
+
+    IF v_left_on IS NOT NULL AND upper(NEW.booked_during) > v_left_on THEN
+        RAISE EXCEPTION 'Member % left on %, so cannot book %', NEW.member_id, v_left_on, NEW.booked_during
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'booking_member_left',
+                  TABLE = 'booking', SCHEMA = 'hub';
     END IF;
 
     SELECT mp.plan_id INTO v_plan_id
@@ -362,6 +377,68 @@ $$;
 CREATE TRIGGER invoice_check_price
     BEFORE INSERT OR UPDATE OF member_id, issued_on, plan_price_id ON invoice
     FOR EACH ROW EXECUTE FUNCTION invoice_check_price();
+
+-- A member holds plans only while they are a member: every plan period
+-- must end by left_on (A-29). Two triggers keep this true from both
+-- sides: a plan period that runs past left_on is refused, and setting
+-- left_on closes the open period at that date. Bookings already made
+-- for after left_on are kept for staff to review, not cancelled (A-24).
+CREATE FUNCTION member_plan_check_membership() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = hub, pg_temp
+AS $$
+DECLARE
+    v_left_on  date;
+BEGIN
+    SELECT m.left_on INTO v_left_on
+    FROM member m
+    WHERE m.member_id = NEW.member_id;
+
+    IF v_left_on IS NOT NULL
+       AND (upper_inf(NEW.valid_during) OR upper(NEW.valid_during) > v_left_on) THEN
+        RAISE EXCEPTION 'Member % left on %, so cannot hold a plan during %', NEW.member_id, v_left_on, NEW.valid_during
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'member_plan_within_membership',
+                  TABLE = 'member_plan', SCHEMA = 'hub';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER member_plan_check_membership
+    BEFORE INSERT OR UPDATE OF member_id, valid_during ON member_plan
+    FOR EACH ROW EXECUTE FUNCTION member_plan_check_membership();
+
+CREATE FUNCTION member_close_plans_on_leaving() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = hub, pg_temp
+AS $$
+BEGIN
+    -- A plan that only starts on or after the leaving date cannot be
+    -- shortened into a period; staff must remove it first.
+    IF EXISTS (SELECT 1 FROM member_plan mp
+               WHERE mp.member_id = NEW.member_id
+                 AND lower(mp.valid_during) >= NEW.left_on) THEN
+        RAISE EXCEPTION 'Member % has a plan starting on or after %, the leaving date', NEW.member_id, NEW.left_on
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'member_plan_within_membership',
+                  TABLE = 'member', SCHEMA = 'hub';
+    END IF;
+
+    -- Close any period still running on the leaving date. History before
+    -- it is untouched (F4).
+    UPDATE member_plan mp
+       SET valid_during = daterange(lower(mp.valid_during), NEW.left_on)
+     WHERE mp.member_id = NEW.member_id
+       AND (upper_inf(mp.valid_during) OR upper(mp.valid_during) > NEW.left_on);
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER member_close_plans_on_leaving
+    AFTER INSERT OR UPDATE OF left_on ON member
+    FOR EACH ROW WHEN (NEW.left_on IS NOT NULL)
+    EXECUTE FUNCTION member_close_plans_on_leaving();
 
 -- ---------------------------------------------------------------------
 -- Schema vocabulary: feature codes the triggers depend on

@@ -19,6 +19,7 @@ import org.amalitech.hub.config.DatabaseConfig;
 import org.amalitech.hub.db.DriverManagerConnectionFactory;
 import org.amalitech.hub.db.TransactionRunner;
 import org.amalitech.hub.db.TransactionWork;
+import org.amalitech.hub.exception.BusinessRuleException;
 import org.amalitech.hub.exception.DataAccessException;
 import org.amalitech.hub.exception.DoubleBookingException;
 import org.amalitech.hub.exception.DuplicateEmailException;
@@ -43,6 +44,7 @@ public final class HubDemo {
     private static final String DEMO_EMAIL = "ama.demo@hub.example";
     private static final LocalDate PLAN_FROM = LocalDate.of(2025, 3, 1);
     private static final LocalDateTime MARCH_4 = LocalDateTime.of(2025, 3, 4, 0, 0);
+    private static final LocalDate LEFT_ON = LocalDate.of(2025, 3, 31);
 
     private final TransactionRunner transactions;
     private final List<Integer> demoBookingIds = new ArrayList<>();
@@ -179,8 +181,13 @@ public final class HubDemo {
             new JdbcMemberDao(connection).delete(ama.id());
             return null;
         });
-        Member left = inTransaction(connection -> new JdbcMemberDao(connection).markLeft(ama.id(), LocalDate.of(2025, 3, 31)));
-        say("markLeft: #" + left.id() + " is now " + left.status() + " (left on " + left.leftOn() + "), history kept");
+        Member left = inTransaction(connection -> new JdbcMemberDao(connection).markLeft(ama.id(), LEFT_ON));
+        say("markLeft: #" + left.id() + " is now " + left.status() + " (first day gone: " + left.leftOn()
+                + "), history kept, plan period closed on that date");
+        say("Book Room A for Ama on her first day gone:");
+        expectRefusal(BusinessRuleException.class, connection -> new JdbcBookingDao(connection).create(
+                Booking.newBooking(ama.id(), resourceId(connection, "Room A"),
+                        TimeSlot.of(LEFT_ON.atTime(10, 0), 1))));
     }
 
     private void cleanUpAndShowAuditTrail(Member ama) {

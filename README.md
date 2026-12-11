@@ -8,7 +8,7 @@ A PostgreSQL database for The Hub, a coworking space, built from the messy CSV e
 
 | Hand-in item (lab brief) | Where |
 |---|---|
-| 1. Data model: ERDs and ambiguity log | [MODEL.md](MODEL.md): needs, data-quality findings F1–F11, conceptual and logical ERDs, rules, ambiguity log A-01–A-28 |
+| 1. Data model: ERDs and ambiguity log | [MODEL.md](MODEL.md): needs, data-quality findings F1–F11, conceptual and logical ERDs, rules, ambiguity log A-01–A-29 |
 | 2. Schema (DDL) and seed data | [sql/01_schema.sql](sql/01_schema.sql), [sql/02_audit.sql](sql/02_audit.sql), [sql/03_seed.sql](sql/03_seed.sql), all run by [sql/build.sql](sql/build.sql) |
 | 3. SQL answers to [BUSINESS_QUESTIONS.md](BUSINESS_QUESTIONS.md) | [sql/04_business_questions.sql](sql/04_business_questions.sql): each answer with a one-line note |
 | 4. Java data-access layer (Member, Booking) and demo | [src/main/java/org/amalitech/hub](src/main/java/org/amalitech/hub): `member/`, `booking/`, `HubDemo.java` |
@@ -109,10 +109,10 @@ psql -h localhost -U postgres -d hub_coworking -v ON_ERROR_STOP=1 -f sql/tests/v
 
 | Suite | Checks | What it proves |
 |---|---|---|
-| `schema_tests.sql` | 36 | Every constraint, trigger and referential action, including double bookings refused |
+| `schema_tests.sql` | 45 | Every constraint, trigger and referential action, including double bookings refused and members who left |
 | `audit_tests.sql` | 22 | Changes are audited with a valid actor; the log is append-only |
 | `seed_checks.sql` | 38 | The seed matches the exports, with every data-quality decision applied |
-| `query_checks.sql` | 12 | Q1–Q5 give the hand-computed answers, including a room nobody booked and a member with no invoices |
+| `query_checks.sql` | 14 | Q1–Q5 give the hand-computed answers, including a room nobody booked, a member with no invoices and a member who left |
 | `reconciliation_checks.sql` | 12 | The improvement: wrong invoice amounts are flagged; the index is used |
 | `virtual_office_check.sql` | 11 | The virtual office launches with rows only, with no schema change |
 
@@ -124,7 +124,7 @@ These need the database built and the settings from setup step 2.
 mvn verify
 ```
 
-You should see 65 tests: unit tests, plus integration tests against the seeded database. Every integration test rolls back, so the database is unchanged afterwards.
+You should see 66 tests: unit tests, plus integration tests against the seeded database. Every integration test rolls back, so the database is unchanged afterwards.
 
 ## Run the demo
 

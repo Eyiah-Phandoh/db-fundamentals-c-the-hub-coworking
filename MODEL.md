@@ -148,9 +148,9 @@ erDiagram
         text email UK "unique on lower(email)"
         int company_id FK "NULL = freelancer"
         boolean bills_to_company "true requires company_id"
-        text status "ACTIVE or LEFT"
         date joined_on "NOT NULL"
-        date left_on "set only when LEFT"
+        date left_on "first day no longer a member"
+        text status "generated from left_on: ACTIVE or LEFT"
     }
     PLAN {
         int plan_id PK
@@ -246,6 +246,7 @@ erDiagram
 - **1NF:** one value per column. A multi-hour booking is a single range, not a list of hours. Notes are a JSON *document* about one subject, stored as one value. They are never searched as if they were columns.
 - **2NF:** every table has a single-column surrogate PK, except `plan_feature`, whose two key columns are its only columns. So there are no partial dependencies.
 - **3NF:** member details depend only on `member`, plan pricing only on `plan_price`, plan membership only on `member_plan`.
+  - `member.status` is a **generated column** computed from `left_on`, not a value stored on its own. Since it can't be set independently, the two can never disagree (A-29).
   - `invoice` stores `plan_price_id` but **not** `plan_id` or a member-plan period. The plan comes from the price version (`plan_price.plan_id`), and the period comes from the date. This avoids a transitive dependency. Because no FK can say "this price belongs to the plan held on that date", a trigger enforces it (section 5, A-23).
 - **The stored invoice amount is intentional, not a denormalisation slip.** An issued invoice is a legal document. Its amount is a fact as issued and must not change if prices or usage are corrected later. The reconciliation view (improvement) checks it against the price and usage.
 
@@ -278,7 +279,8 @@ erDiagram
 | An invoice's price belongs to the plan the member held when it was raised | Trigger on `invoice` (BEFORE INSERT/UPDATE): refuses the row unless `plan_price.plan_id` equals the plan in the member's `member_plan` period containing `issued_on`, **and** `issued_on` falls within the price version's `valid_during`. The reconciliation view `hub.invoice_reconciliation` (improvement, `sql/05_improvement.sql`) adds a second layer: it reports any invoice whose **amount** differs from the fee plus overage (A-23, A-28). |
 | One identity per email | `UNIQUE INDEX ON member (lower(email))`. |
 | Billing to a company requires a company | CHECK `NOT bills_to_company OR company_id IS NOT NULL`. |
-| Leaving is consistent | CHECK `(status = 'LEFT') = (left_on IS NOT NULL)` and `left_on >= joined_on`. |
+| Leaving is consistent | `status` is generated from `left_on`, so they can't disagree. CHECK `left_on >= joined_on`. |
+| A member holds plans and books only while a member (A-29) | Setting `left_on` closes the open `member_plan` period at that date (AFTER trigger on `member`). A plan period running past `left_on` is refused (`member_plan_within_membership`), and so is a booking with any time on or after it (`booking_member_left`). |
 | A note has exactly one subject | CHECK `num_nonnulls(member_id, company_id) = 1`. |
 | Money and hours are never negative | CHECKs on fees, hours, amounts. |
 | Who changed a booking or price, and when | AFTER INSERT/UPDATE/DELETE triggers on `booking` and `plan_price` write `audit_log`, taking the actor from the `app.user` session setting. A change with no valid actor is refused, and `audit_log` is append-only (A-25 to A-27). |
@@ -291,7 +293,7 @@ erDiagram
 |---|---|
 | Q1. Room utilisation in February, including unbooked rooms | `resource` (ROOM) **LEFT JOIN** February `booking` hours ÷ available hours (weekdays 09:00–17:00 in February, generated with `generate_series`). The query starts from `resource`, so a room with no bookings shows 0%. The sample data has no unbooked room (A-22), so this case is tested by adding a room inside a rolled-back transaction. |
 | Q2. Revenue per member, January and February | `member` **LEFT JOIN** `invoice` for those billing months, summed per month. |
-| Q3. Members booking fewer room hours than their plan includes | `member` → `member_plan` valid in February → `plan_price` valid then (`included_room_hours`), **LEFT JOIN** February ROOM `booking` hours. Members with zero hours (Efua) still appear. |
+| Q3. Members booking fewer room hours than their plan includes | `member` → `member_plan` valid in February → `plan_price` valid then (`included_room_hours`), **LEFT JOIN** February ROOM `booking` hours. Members with zero hours (Efua) still appear. A member who left before the month ended holds no plan on its last day, so isn't listed (A-29). |
 | Q4. Zainab's January invoice dispute | `invoice` → `plan_price` → `plan` gives the plan and fee as raised. `member_plan` around `issued_on` shows the RESIDENT → FLEX change on 2025-02-01 that explains February's lower amount. |
 | Q5. Plan on a given date | `member_plan` where the date falls inside `valid_during` (`@>`). |
 
@@ -317,7 +319,7 @@ Each item is something the brief or data left unclear, with the decision and why
 | A-12 | May a member without DESK_ACCESS book a desk | **No. Enforced by a booking trigger** checking the plan in force on the booking date | It's the business meaning of "no physical desk", and the database should enforce it, not staff memory. No sample booking is affected. | Document only; defer until launch |
 | A-13 | How "who changed it" is recorded | A **`staff`** table referenced by FK. The audit actor comes from the `app.user` session setting, which the application sets per transaction. | Free text splits one person into many. The DB login is shared by the app, so `current_user` would show everyone as the same user. | Free-text name; database role |
 | A-14 | "Freelance" in the company column | Means **no company** (`company_id` NULL) | A fake "Freelance" company would group unrelated people as one customer. | Real "Freelance" company row |
-| A-15 | Can members be deleted | **No (RESTRICT).** Members leave via `status = LEFT` + `left_on`. Notes CASCADE. | Bookings, invoices and plans are history the business must keep. | CASCADE; SET NULL |
+| A-15 | Can members be deleted | **No (RESTRICT).** Members leave by setting `left_on`; `status` follows (A-29). Notes CASCADE. | Bookings, invoices and plans are history the business must keep. | CASCADE; SET NULL |
 | A-16 | How the audit trail is built | **A generic `audit_log`** (old/new row as JSONB, actor, time), filled by **triggers** on `booking` and `plan_price` | The database records every change, including ones made outside the Java app. | Per-table history tables; app-written audit rows |
 | A-17 | Case-insensitive email uniqueness | **Unique index on `lower(email)`** | It fixes F2 with no extra extension. | `citext`; CHECK lowercase + UNIQUE |
 | A-18 | Timestamp type for bookings | **`timestamp` (local time)** | One site in Ghana (UTC+0, no DST). Weekday and hour logic stays direct. | `timestamptz` |
@@ -331,3 +333,4 @@ Each item is something the brief or data left unclear, with the decision and why
 | A-26 | Which changes are audited | **`booking` and `plan_price`**: INSERT, UPDATE and DELETE. Updates that change nothing are not logged. | Exactly what the brief names ("when a booking or a price is changed"). Plan changes already carry who and when on `member_plan`. Skipping no-op updates keeps the trail to real changes. | Also audit `invoice`; also `invoice` and `member_plan`; log every update |
 | A-27 | Can the audit trail itself be changed | **No: `audit_log` is append-only.** Triggers refuse UPDATE, DELETE and TRUNCATE. | A trail anyone can rewrite proves nothing. Permissions alone wouldn't help in the lab, which connects as a superuser. Rebuilding the whole schema (`01_schema.sql`) still replaces it deliberately. | Permissions only (REVOKE); no protection |
 | A-28 | Reconciliation: which plan's allowance an invoice's room hours count against, when the plan changed mid-month (e.g. Bright, 15 Jan) | **The plan held on the issue date.** All room hours booked in the billing month count against that plan's included hours, and overage is priced at its extra-hour fee. | It is the price the invoice trigger already pins (A-23) and the rule Q3 uses, and the seed invoices bill the full fee of the issue-date plan. Desk hours never count (A-03). | Pro-rata by plan period, each with its own allowance and fee |
+| A-29 | What leaving means for a member's plan and bookings, and what `left_on` means | **`left_on` is the first day the member is no longer a member** (half-open, like every period here). Setting it closes the open plan period at that date. A plan period may not run past it, and no booking may hold time on or after it. Bookings already made for after the date are **kept** for staff to review, as in A-24. A plan starting on or after the date must be removed before the member can leave. `status` is **generated** from `left_on`. | Without this, a member marked LEFT kept an open plan, could still book, and appeared in Q3 as paying for a plan. Q3 and Q5 now follow from plan history alone. Generating `status` removes a column that depended on another non-key column (3NF). | Enforce in Java `markLeft` only (other clients could bypass it); `left_on` as the last day (mixes inclusive dates into a half-open model); cancel later bookings automatically; keep `status` as a stored column with a CHECK |

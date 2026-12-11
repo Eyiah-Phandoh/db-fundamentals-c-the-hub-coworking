@@ -241,6 +241,22 @@ class BookingDaoIntegrationTest extends RolledBackDatabaseTest {
     }
 
     @Test
+    void aMemberWhoHasLeftCannotBookAndTheirPlanEndsOnTheLeavingDate() throws SQLException {
+        LocalDate leftOn = LocalDate.of(2025, 3, 10);
+        Booking beforeLeaving = book(nii, roomA, MARCH_4_11AM, 1);
+
+        new JdbcMemberDao(connection).markLeft(nii, leftOn);
+
+        BusinessRuleException e = failsThenContinue(BusinessRuleException.class,
+                () -> book(nii, roomA, leftOn.atTime(10, 0), 1));
+        assertEquals("booking_member_left", e.constraint());
+        assertEquals("[2024-12-01,2025-03-10)", text("""
+                SELECT valid_during::text FROM hub.member_plan
+                 WHERE member_id = ? ORDER BY lower(valid_during) DESC LIMIT 1""", nii));
+        assertTrue(bookings.findById(beforeLeaving.id()).isPresent(), "history before leaving is kept");
+    }
+
+    @Test
     void aMemberOrResourceThatDoesNotExistIsRefused() throws SQLException {
         BusinessRuleException e = failsThenContinue(BusinessRuleException.class, () -> book(nii, -1, MARCH_4_11AM, 1));
         assertEquals("booking_resource_fk", e.constraint());

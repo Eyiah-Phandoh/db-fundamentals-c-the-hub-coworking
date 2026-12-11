@@ -37,6 +37,11 @@ public interface MemberDao {
      * Records that a member left the hub, keeping all their history. This is the normal way to
      * remove a member.
      *
+     * <p>{@code leftOn} is the first day they are no longer a member. The database then closes
+     * their open plan period at that date and refuses any booking on or after it (A-29).
+     *
+     * @throws org.amalitech.hub.exception.BusinessRuleException if the member has a plan that
+     *         starts on or after {@code leftOn} ({@code member_plan_within_membership})
      * @throws org.amalitech.hub.exception.RecordNotFoundException if no member has that id
      */
     Member markLeft(int id, LocalDate leftOn);

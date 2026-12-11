@@ -102,6 +102,21 @@ SELECT pg_temp.check('C12 Q2 lists a member with no invoices, at 0',
     (SELECT previous_month_ghs || '|' || month_ghs || '|' || total_ghs FROM q2_member_revenue WHERE email = 'newcomer@test.example'),
     '0|0|0'::text);
 
+-- Tunde leaves on 10 February: his plan period closes then (A-29), so he
+-- holds no plan at month end and is not "paying for" anything in Q3.
+UPDATE hub.member SET left_on = '2025-02-10' WHERE email = 'tunde@bellologistics.com';
+
+SELECT pg_temp.check('C13 Q3 leaves out a member who left during the month',
+    (SELECT count(*) FROM q3_under_used_plans WHERE member = 'Tunde Bello'), 0::bigint);
+
+SELECT pg_temp.check('C14 his plan history is kept up to 9 Feb, with no plan from 10 Feb',
+    (SELECT count(*) FROM hub.member_plan mp JOIN hub.member m USING (member_id)
+      WHERE m.email = 'tunde@bellologistics.com' AND mp.valid_during @> date '2025-02-09')
+    || '|' ||
+    (SELECT count(*) FROM hub.member_plan mp JOIN hub.member m USING (member_id)
+      WHERE m.email = 'tunde@bellologistics.com' AND mp.valid_during @> date '2025-02-10'),
+    '1|0'::text);
+
 \echo ''
 \echo '--- All query checks passed; rolling back test rows ----------------'
 
