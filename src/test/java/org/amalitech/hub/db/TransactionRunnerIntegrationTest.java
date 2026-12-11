@@ -60,7 +60,7 @@ class TransactionRunnerIntegrationTest {
 
     @Test
     void anUnknownActorIsRefusedByTheAuditTrailWhenAnAuditedRowChanges() throws SQLException {
-        assertThrows(MissingActorException.class, () -> transactions.inTransaction("Somebody Unknown", connection -> {
+        MissingActorException e = assertThrows(MissingActorException.class, () -> transactions.inTransaction("Somebody Unknown", connection -> {
             try (PreparedStatement insert = connection.prepareStatement("""
                     INSERT INTO hub.booking (member_id, resource_id, booked_during)
                     SELECT m.member_id, r.resource_id, tsrange(?::timestamp, ?::timestamp)
@@ -73,6 +73,8 @@ class TransactionRunnerIntegrationTest {
                 return insert.executeUpdate();
             }
         }));
+        // The server's message names the actor; the translated message must not repeat it.
+        assertTrue(!e.getMessage().contains("Somebody Unknown"), e.getMessage());
     }
 
     @Test

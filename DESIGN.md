@@ -176,7 +176,7 @@ The principle: **a rule lives at the lowest layer that can enforce it for every 
 - **Only `PreparedStatement` with `?` parameters.** A test stores `Robert'); DROP TABLE hub.member;--` as a name and confirms the table is intact.
 - Every statement and result set is closed by try-with-resources.
 - `TransactionRunner` owns the connection: it commits or rolls back, and always closes it. The DAOs never do.
-- Errors are translated by SQLSTATE **and constraint name**, not message text, so they hold whatever language the server speaks.
+- Errors are translated by SQLSTATE **and constraint name**, not message text, so they hold whatever language the server speaks. The translated message is fixed text naming only the rule, never the server's text, which can contain row values such as an email.
 
 ---
 
@@ -191,6 +191,7 @@ These are deliberate choices, each recorded in MODEL.md:
 | **Opening hours aren't enforced** (A-07) | Bookings outside 09:00–17:00 are allowed; Q1 counts only the hours inside | Opening hours change; a constraint would turn a policy change into a migration |
 | **Inferred seed facts** (A-04, A-21, A-22) | Plan start dates, Efua's STUDIO plan and the room list are inferences from the exports | Each is logged as an inference to confirm with the manager, not presented as fact |
 | **No connection pool** | One physical connection per transaction | Fine for a demo and tests. `ConnectionFactory` is an interface, so a pooled `DataSource` can replace it without touching the DAOs. |
+| **The audit actor is named, not proven** (A-25) | The database refuses any actor that isn't a real staff name or `system:<job>`, but a caller could name a *different* real staff member | The app has no login. Proving identity needs authentication (per-staff logins or one database role each), which is outside this lab's scope. |
 | **Sequences aren't rolled back** | Tests and refused inserts leave gaps in IDs | That's how PostgreSQL works; surrogate IDs carry no meaning |
 
 ---
@@ -205,4 +206,4 @@ These are deliberate choices, each recorded in MODEL.md:
 | Business answers | `psql ... -f sql/tests/query_checks.sql` (15 checks) |
 | Reconciliation and index | `psql ... -f sql/tests/reconciliation_checks.sql` (12 checks) |
 | Virtual office, no rebuild | `psql ... -f sql/tests/virtual_office_check.sql` (11 checks) |
-| Java layer | `mvn verify` (66 tests) |
+| Java layer | `mvn verify` (72 tests) |

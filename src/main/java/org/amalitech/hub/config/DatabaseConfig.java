@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -31,7 +30,7 @@ public record DatabaseConfig(String url, String user, String password) {
     public DatabaseConfig {
         url = requireText(url, URL_KEY, URL_ENV);
         user = requireText(user, USER_KEY, USER_ENV);
-        Objects.requireNonNull(password, "password must not be null");
+        password = requirePassword(password);
     }
 
     /** Loads settings from {@link #DEFAULT_FILE} and the process environment. */
@@ -46,11 +45,10 @@ public record DatabaseConfig(String url, String user, String password) {
      */
     public static DatabaseConfig load(Path file, Map<String, String> environment) {
         Properties fromFile = readIfPresent(file);
-        String password = pick(environment, PASSWORD_ENV, fromFile, PASSWORD_KEY);
         return new DatabaseConfig(
                 pick(environment, URL_ENV, fromFile, URL_KEY),
                 pick(environment, USER_ENV, fromFile, USER_KEY),
-                password == null ? missing(PASSWORD_KEY, PASSWORD_ENV) : password);
+                pick(environment, PASSWORD_ENV, fromFile, PASSWORD_KEY));
     }
 
     /** Never prints the password. */
@@ -81,6 +79,17 @@ public record DatabaseConfig(String url, String user, String password) {
             return missing(key, envName);
         }
         return value.strip();
+    }
+
+    /**
+     * Refuses a missing or blank password, like the other settings, but keeps it exactly as given:
+     * spaces at either end can be part of a real password, so it is never stripped.
+     */
+    private static String requirePassword(String value) {
+        if (value == null || value.isBlank()) {
+            return missing(PASSWORD_KEY, PASSWORD_ENV);
+        }
+        return value;
     }
 
     private static String missing(String key, String envName) {

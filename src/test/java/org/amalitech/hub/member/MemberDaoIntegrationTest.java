@@ -169,6 +169,8 @@ class MemberDaoIntegrationTest extends RolledBackDatabaseTest {
                 Member.newMember("Nii", "Again", "NII@ArmahDigital.com", null, false, JOINED)));
 
         assertEquals("member_email_lower_uk", e.constraint());
+        // The server's detail line quotes the email; the message must not.
+        assertFalse(e.getMessage().toLowerCase().contains("armahdigital"), e.getMessage());
     }
 
     @Test

@@ -126,7 +126,7 @@ These need the database built and the settings from setup step 2.
 mvn verify
 ```
 
-You should see 66 tests: unit tests, plus integration tests against the seeded database. Every integration test rolls back, so the database is unchanged afterwards.
+You should see 72 tests: unit tests, plus integration tests against the seeded database. Every integration test rolls back, so the database is unchanged afterwards.
 
 ## Run the demo
 

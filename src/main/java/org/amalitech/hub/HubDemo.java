@@ -308,8 +308,7 @@ public final class HubDemo {
     }
 
     private static String describe(DataAccessException e) {
-        String rule = e.constraint() == null ? "" : " (" + e.constraint() + ")";
-        return e.getClass().getSimpleName() + rule + ": " + e.getMessage().lines().findFirst().orElse("");
+        return e.getClass().getSimpleName() + ": " + e.getMessage();
     }
 
     private void heading(String title) {

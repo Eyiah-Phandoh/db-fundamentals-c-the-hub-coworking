@@ -1,8 +1,10 @@
 package org.amalitech.hub.exception;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.SQLException;
 
@@ -20,7 +22,8 @@ class SqlExceptionTranslatorTest {
         StringBuilder fields = new StringBuilder()
                 .append("SERROR\0")
                 .append("C").append(sqlState).append('\0')
-                .append("Mtest error\0");
+                .append("Mtest error\0")
+                .append("DKey (lower(email))=(secret.person@example.com) already exists.\0");
         if (constraint != null) {
             fields.append("n").append(constraint).append('\0');
         }
@@ -94,6 +97,25 @@ class SqlExceptionTranslatorTest {
                 serverError("42501", null, "PL/pgSQL function hub.audit_log_refuse_change() line 3 at RAISE"));
 
         assertEquals(DataAccessException.class, translated.getClass());
+    }
+
+    @Test
+    void messagesNeverRepeatTheServerTextButNameTheRule() {
+        String[][] cases = {
+                {"23P01", "booking_no_double_booking"}, {"23P01", "member_plan_no_overlap"},
+                {"23505", "member_email_lower_uk"}, {"23505", "invoice_member_month_uk"},
+                {"23001", "booking_member_fk"}, {"23503", "member_company_fk"},
+                {"23514", "booking_member_left"}, {"23502", null}, {"42501", null}, {"XX000", null}};
+        for (String[] c : cases) {
+            String message = translator.translate(serverError(c[0], c[1], null)).getMessage();
+
+            assertFalse(message.contains("secret.person"), "no row values: " + message);
+            assertFalse(message.contains("test error"), "no server message: " + message);
+            boolean hasOwnWording = "booking_no_double_booking".equals(c[1]) || "member_email_lower_uk".equals(c[1]);
+            if (c[1] != null && !hasOwnWording) {
+                assertTrue(message.contains(c[1]), "names the rule: " + message);
+            }
+        }
     }
 
     @Test

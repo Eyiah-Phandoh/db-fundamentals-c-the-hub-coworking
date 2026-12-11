@@ -78,6 +78,28 @@ class DatabaseConfigTest {
     }
 
     @Test
+    void aBlankPasswordIsRefusedLikeAMissingOne() throws IOException {
+        Path file = file("db.url=jdbc:postgresql://db/hub\ndb.user=alice\ndb.password=   \n");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> DatabaseConfig.load(file, Map.of()));
+
+        assertTrue(e.getMessage().contains("db.password"), e.getMessage());
+        assertThrows(IllegalStateException.class,
+                () -> new DatabaseConfig("jdbc:postgresql://db/hub", "alice", ""));
+    }
+
+    @Test
+    void aPasswordIsKeptExactlyAsGivenIncludingSpacesAtTheEnds() {
+        DatabaseConfig config = DatabaseConfig.load(dir.resolve("absent.properties"), Map.of(
+                "HUB_DB_URL", "jdbc:postgresql://env/hub",
+                "HUB_DB_USER", "bob",
+                "HUB_DB_PASSWORD", " pass word "));
+
+        assertEquals(" pass word ", config.password());
+    }
+
+    @Test
     void toStringNeverShowsThePassword() {
         DatabaseConfig config = new DatabaseConfig("jdbc:postgresql://db/hub", "alice", "s3cret");
 
